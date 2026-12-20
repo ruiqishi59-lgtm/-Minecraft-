@@ -1,4 +1,5 @@
 import { ADMIN_EMAIL } from '../firebase';
+import { translateText } from '../i18nContext';
 
 export interface FeedbackEmailPayload {
   senderName: string;
@@ -39,10 +40,10 @@ export async function sendFeedbackViaGmail(
 ): Promise<{ id: string }> {
   const deviceLabel =
     payload.deviceType === 'tablet'
-      ? '平板觸控設備 (Tablet)'
+      ? translateText('平板觸控設備 (Tablet)')
       : payload.deviceType === 'mobile'
-      ? '手機觸控設備 (Mobile)'
-      : '電腦鍵鼠 (Desktop)';
+      ? translateText('手機觸控設備 (Mobile)')
+      : translateText('電腦鍵鼠 (Desktop)');
 
   const safeSenderName = stripHeaderControlChars(payload.senderName, 64);
   const safeSenderEmail = stripHeaderControlChars(payload.senderEmail, 160);
@@ -53,7 +54,10 @@ export async function sendFeedbackViaGmail(
     ? stripHeaderControlChars(payload.feedbackId, 128)
     : undefined;
 
-  const emailSubject = `[盜版Rickie -2015 意見箱] [${safeCategoryLabel}] ${safeSubject}`;
+  const emailSubject = translateText('[盜版Rickie -2015 意見箱] [{cat}] {subj}', {
+    cat: safeCategoryLabel,
+    subj: safeSubject
+  });
   const bodyLines = [
     '您好 Rickie 管理員 (ruiqishi59@gmail.com)：',
     '',
@@ -102,7 +106,11 @@ export async function sendFeedbackViaGmail(
   );
 
   if (!response.ok) {
-    throw new Error(`Gmail 寄送失敗 (${response.status})，請重新驗證授權後再試。`);
+    throw new Error(
+      translateText('Gmail 寄送失敗 ({status})，請重新驗證授權後再試。', {
+        status: response.status
+      })
+    );
   }
 
   return response.json();
@@ -115,7 +123,10 @@ export function buildFeedbackMailtoUrl(payload: FeedbackEmailPayload): string {
   const safeMessage = payload.message.replace(/\x00/g, '').trim().slice(0, 2000);
 
   const subject = encodeURIComponent(
-    `[盜版Rickie -2015 意見箱] [${safeCategoryLabel}] ${safeSubject}`
+    translateText('[盜版Rickie -2015 意見箱] [{cat}] {subj}', {
+      cat: safeCategoryLabel,
+      subj: safeSubject
+    })
   );
   const body = encodeURIComponent(
     [

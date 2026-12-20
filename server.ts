@@ -1,15 +1,19 @@
-import express from 'express';
+import 'dotenv/config';
+import express, { Request, Response, NextFunction } from 'express';
 import http from 'http';
 import path from 'path';
+import fs from 'fs';
 import { randomUUID } from 'crypto';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
+import { sanitizeChatText } from './src/utils/chatModeration';
 
 const PORT = 3000;
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 interface RoomPlayer {
   id: string;
+  firebaseUid?: string;
   name: string;
   skinId: string;
   x: number;
@@ -50,9 +54,9 @@ const gameRooms = new Map<string, GameRoom>();
 function initDefaultRooms() {
   gameRooms.set('official_survival', {
     id: 'official_survival',
-    name: '🌲 官方純淨生存大服 (MineClone Survival)',
-    ip: 'survival.mineclone.net:25565',
-    motd: '歡迎來到 24/7 原版多人探險生存！自由砍樹挖礦、村民集市、無重置存檔！',
+    name: '🌲 官方純淨生存大服 (Survival P2P)',
+    ip: 'survival.rickie2015.net:25565',
+    motd: '歡迎來到 24/7 原版多人探險生存！支援 WebRTC 即時位置同步、砍樹挖礦與玩家互動！',
     worldType: 'default',
     gameMode: 'survival',
     seed: 998877,
@@ -70,15 +74,15 @@ function initDefaultRooms() {
   gameRooms.set('official_aether', {
     id: 'official_aether',
     name: '☁️ 以太天神浮島服 (Aether Sky Realm)',
-    ip: 'aether.mineclone.net:25565',
-    motd: '浮島水晶雲海仙境！天使飛行羽翼、神聖建築與高空跳島同樂！',
+    ip: 'aether.rickie2015.net:25565',
+    motd: '浮島水晶雲海仙境！WebRTC 零延遲同遊、天使飛行羽翼與神廟尋寶！',
     worldType: 'heaven',
     gameMode: 'survival',
     seed: 88888,
     maxPlayers: 50,
     isOfficial: true,
     icon: '☁️',
-    tags: ['天堂維度', '空島探險', '水晶雲海', '神廟尋寶'],
+    tags: ['天堂維度', '空島探險', 'WebRTC即時', '神廟尋寶'],
     players: new Map(),
     worldModifications: {},
     chatHistory: [
@@ -89,8 +93,8 @@ function initDefaultRooms() {
   gameRooms.set('official_creative', {
     id: 'official_creative',
     name: '🟩 無界自由創造建築服 (Creative World Guild)',
-    ip: 'creative.mineclone.net:25565',
-    motd: '無限方塊無限可能！雙擊空格自由飛行，全體玩家共建宏偉奇蹟！',
+    ip: 'creative.rickie2015.net:25565',
+    motd: '無限方塊無限可能！雙擊空格自由飛行，透過 WebRTC 與好友即時共建奇蹟！',
     worldType: 'flat',
     gameMode: 'creative',
     seed: 12345,
@@ -108,8 +112,8 @@ function initDefaultRooms() {
   gameRooms.set('official_hardcore', {
     id: 'official_hardcore',
     name: '⚔️ 暗夜極限生存挑戰服 (Hardcore PvP/PvE)',
-    ip: 'hardcore.mineclone.net:25565',
-    motd: '骷髏射手軍團全面進攻！考驗團隊走位防禦與武器鍛造！',
+    ip: 'hardcore.rickie2015.net:25565',
+    motd: '支持玩家即時切磋與並肩防禦！考驗團隊走位、方塊建築與武器鍛造！',
     worldType: 'mountains',
     gameMode: 'survival',
     seed: 777666,
@@ -141,32 +145,242 @@ const clampNumber = (val: unknown, fallback: number, min: number, max: number): 
 const ALLOWED_WORLD_TYPES = new Set(['default', 'flat', 'mountains', 'heaven', 'fusion']);
 const ALLOWED_GAME_MODES = new Set(['survival', 'creative']);
 
+function hasForbiddenProtoKeys(value: unknown, depth = 0): boolean {
+  if (depth > 8 || !value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenProtoKeys(item, depth + 1));
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) return true;
+    if (hasForbiddenProtoKeys(obj[key], depth + 1)) return true;
+  }
+  return false;
+}
+
+function getClientIp(req: http.IncomingMessage): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim().slice(0, 64);
+  }
+  return (req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function isTrustedOrigin(originHeader: string | undefined, hostHeader: string | undefined): boolean {
+  if (!originHeader) return true; // Same-origin navigations or server-side calls without Origin
+  try {
+    const parsedOrigin = new URL(originHeader);
+    if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') {
+      return false;
+    }
+    const originHost = parsedOrigin.host.toLowerCase();
+    if (hostHeader && originHost === hostHeader.toLowerCase()) {
+      return true;
+    }
+    const appUrl = process.env.APP_URL?.trim();
+    if (appUrl) {
+      try {
+        if (originHost === new URL(appUrl).host.toLowerCase()) {
+          return true;
+        }
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+    if (
+      parsedOrigin.hostname === 'localhost' ||
+      parsedOrigin.hostname === '127.0.0.1' ||
+      parsedOrigin.hostname.endsWith('.run.app')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+function createRateLimiter(windowMs: number, maxRequests: number) {
+  const buckets = new Map<string, RateBucket>();
+  return (key: string): { allowed: boolean; retryAfterSec: number } => {
+    const now = Date.now();
+    if (buckets.size > 2000) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.resetAt <= now) buckets.delete(k);
+      }
+    }
+    const existing = buckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (existing.count >= maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000))
+      };
+    }
+    existing.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
+function isValidSdpPayload(sdp: unknown): boolean {
+  if (!sdp || typeof sdp !== 'object' || Array.isArray(sdp)) return false;
+  const obj = sdp as Record<string, unknown>;
+  if (obj.type !== 'offer' && obj.type !== 'answer') return false;
+  if (typeof obj.sdp !== 'string' || obj.sdp.length === 0 || obj.sdp.length > 8192) return false;
+  return !hasForbiddenProtoKeys(obj);
+}
+
+function isValidIceCandidatePayload(candidate: unknown): boolean {
+  if (candidate === null || candidate === undefined) return true;
+  if (typeof candidate !== 'object' || Array.isArray(candidate)) return false;
+  const obj = candidate as Record<string, unknown>;
+  if (typeof obj.candidate !== 'string' || obj.candidate.length > 1024) return false;
+  if (obj.sdpMid !== undefined && obj.sdpMid !== null && (typeof obj.sdpMid !== 'string' || obj.sdpMid.length > 64)) {
+    return false;
+  }
+  if (
+    obj.sdpMLineIndex !== undefined &&
+    obj.sdpMLineIndex !== null &&
+    (typeof obj.sdpMLineIndex !== 'number' || !Number.isInteger(obj.sdpMLineIndex) || obj.sdpMLineIndex < 0 || obj.sdpMLineIndex > 32)
+  ) {
+    return false;
+  }
+  return !hasForbiddenProtoKeys(obj);
+}
+
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   const server = http.createServer(app);
+  const enableHmr = process.env.ENABLE_HMR === 'true';
 
-  // Security headers middleware
+  const checkApiRateLimit = createRateLimiter(60_000, 90);
+  const checkCreateRoomRateLimit = createRateLimiter(60_000, 8);
+
+  // Security headers middleware (iframe-compatible CSP without X-Frame-Options)
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https://*.googleusercontent.com https://lh3.googleusercontent.com",
+        "media-src 'self' data: blob:",
+        "connect-src 'self' ws: wss: https://*.googleapis.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://oauth2.googleapis.com https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+        "worker-src 'self' blob:",
+        "object-src 'none'",
+        "base-uri 'self'"
+      ].join('; ')
+    );
+    next();
+  });
+
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const ip = getClientIp(req);
+    const rate = checkApiRateLimit(ip);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      return res.status(429).json({ error: '請求過於頻繁，請稍候再試。' });
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      if (!isTrustedOrigin(req.headers.origin, req.headers.host)) {
+        return res.status(403).json({ error: '拒絕來自未授權網域的請求。' });
+      }
+    }
     next();
   });
 
   app.use(express.json({ limit: '64kb' }));
 
-  // WebSocket Server Setup with strict payload cap
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+  // Reject malformed JSON or prototype-pollution keys
+  app.use((err: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {
+    if (err && err.status === 400) {
+      return res.status(400).json({ error: '無效的 JSON 請求格式。' });
+    }
+    if (err && err.status === 413) {
+      return res.status(413).json({ error: '請求內容過大。' });
+    }
+    next(err);
+  });
+
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.body && hasForbiddenProtoKeys(req.body)) {
+      return res.status(400).json({ error: '偵測到不安全的欄位名稱，已阻擋請求。' });
+    }
+    next();
+  });
+
+  // WebSocket Server Setup with strict payload cap, origin guard, and per-IP connection cap
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+  const wsConnectionsPerIp = new Map<string, number>();
+
+  server.on('upgrade', (req, socket, head) => {
+    const reqPath = (req.url || '').split('?')[0];
+    if (reqPath === '/ws') {
+      if (!isTrustedOrigin(req.headers.origin, req.headers.host)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const ip = getClientIp(req);
+      const activeForIp = wsConnectionsPerIp.get(ip) || 0;
+      if (activeForIp >= 12) {
+        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wsConnectionsPerIp.set(ip, activeForIp + 1);
+        ws.once('close', () => {
+          const current = wsConnectionsPerIp.get(ip) || 1;
+          if (current <= 1) wsConnectionsPerIp.delete(ip);
+          else wsConnectionsPerIp.set(ip, current - 1);
+        });
+        wss.emit('connection', ws, req);
+      });
+    } else if (!enableHmr) {
+      // Explicitly close unexpected upgrade attempts when Vite HMR is disabled
+      socket.destroy();
+    }
+  });
 
   wss.on('connection', (ws) => {
     let currentRoomId: string | null = null;
     let currentPlayerId: string | null = null;
+    let msgWindowStart = Date.now();
+    let msgWindowCount = 0;
 
     ws.on('message', (data) => {
       try {
+        const now = Date.now();
+        if (now - msgWindowStart > 1000) {
+          msgWindowStart = now;
+          msgWindowCount = 0;
+        }
+        msgWindowCount += 1;
+        if (msgWindowCount > 90) {
+          return;
+        }
+
         const msg = JSON.parse(data.toString());
-        if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+        if (!msg || typeof msg !== 'object' || Array.isArray(msg) || hasForbiddenProtoKeys(msg)) return;
 
         if (msg.type === 'join_server') {
           const requestedServerId = sanitizeText(msg.serverId, '', 64);
@@ -196,8 +410,8 @@ async function startServer() {
             room = {
               id: `custom_${customCode}`,
               name: `自訂房間 [${customCode}]`,
-              ip: `custom.mineclone.net:${Math.floor(Math.random() * 9000 + 20000)}`,
-              motd: `玩家 ${safePlayerName} 創建的線上多人房間`,
+              ip: `custom.rickie2015.net:${Math.floor(Math.random() * 9000 + 20000)}`,
+              motd: `玩家 ${safePlayerName} 創建的 WebRTC 線上多人房間`,
               worldType: wt as GameRoom['worldType'],
               gameMode: gm as GameRoom['gameMode'],
               seed: typeof msg.seed === 'number' && Number.isFinite(msg.seed) ? Math.floor(msg.seed) : Math.floor(Math.random() * 999999),
@@ -224,8 +438,14 @@ async function startServer() {
           const assignedPlayerId = `p_${randomUUID()}`;
           currentPlayerId = assignedPlayerId;
 
+          const safeFirebaseUid =
+            typeof msg.firebaseUid === 'string'
+              ? sanitizeText(msg.firebaseUid, '', 128).replace(/[^a-zA-Z0-9_-]/g, '')
+              : undefined;
+
           const newPlayer: RoomPlayer = {
             id: assignedPlayerId,
+            firebaseUid: safeFirebaseUid || undefined,
             name: safePlayerName,
             skinId: safeSkinId,
             x: clampNumber(msg.playerPos?.x, 0, -10000, 10000),
@@ -248,6 +468,7 @@ async function startServer() {
             .filter((p) => p.id !== assignedPlayerId)
             .map((p) => ({
               id: p.id,
+              firebaseUid: p.firebaseUid,
               name: p.name,
               skinId: p.skinId,
               x: p.x,
@@ -280,6 +501,7 @@ async function startServer() {
             type: 'player_joined',
             player: {
               id: newPlayer.id,
+              firebaseUid: newPlayer.firebaseUid,
               name: newPlayer.name,
               skinId: newPlayer.skinId,
               x: newPlayer.x,
@@ -366,6 +588,7 @@ async function startServer() {
 
           const blockBroadcast = JSON.stringify({
             type: 'block_changed',
+            eventId: typeof msg.eventId === 'string' ? msg.eventId.slice(0, 64) : undefined,
             x: bx,
             y: by,
             z: bz,
@@ -378,6 +601,75 @@ async function startServer() {
               p.ws.send(blockBroadcast);
             }
           });
+        } else if (msg.type === 'host_world_blocks') {
+          if (!currentRoomId || !currentPlayerId) return;
+          const room = gameRooms.get(currentRoomId);
+          if (!room || !Array.isArray(msg.blocks)) return;
+          const batch = msg.blocks.slice(0, 200);
+          for (const entry of batch) {
+            if (!Array.isArray(entry) || entry.length < 2) continue;
+            const rawKey = typeof entry[0] === 'string' ? entry[0].trim() : '';
+            if (!/^-?\d+,-?\d+,-?\d+$/.test(rawKey)) continue;
+            const safeBlockType = sanitizeText(entry[1], 'air', 32).replace(/[^a-zA-Z0-9_]/g, '') || 'air';
+            if (Object.keys(room.worldModifications).length < 15000) {
+              room.worldModifications[rawKey] = safeBlockType;
+            }
+          }
+        } else if (msg.type === 'rtc_offer' || msg.type === 'rtc_answer' || msg.type === 'rtc_ice') {
+          if (!currentRoomId || !currentPlayerId) return;
+          const room = gameRooms.get(currentRoomId);
+          if (!room) return;
+          const targetId = sanitizeText(msg.targetId, '', 80);
+          if (!targetId) return;
+          if ((msg.type === 'rtc_offer' || msg.type === 'rtc_answer') && !isValidSdpPayload(msg.sdp)) {
+            return;
+          }
+          if (msg.type === 'rtc_ice' && !isValidIceCandidatePayload(msg.candidate)) {
+            return;
+          }
+          const targetPlayer = room.players.get(targetId);
+          if (targetPlayer && targetPlayer.ws.readyState === WebSocket.OPEN) {
+            targetPlayer.ws.send(JSON.stringify({
+              type: msg.type,
+              fromId: currentPlayerId,
+              sdp: msg.sdp,
+              candidate: msg.candidate
+            }));
+          }
+        } else if (msg.type === 'player_interact') {
+          if (!currentRoomId || !currentPlayerId) return;
+          const room = gameRooms.get(currentRoomId);
+          if (!room) return;
+          const sender = room.players.get(currentPlayerId);
+          if (!sender) return;
+
+          const action = msg.action === 'wave' || msg.action === 'attack' || msg.action === 'gift' ? msg.action : 'wave';
+          const targetId = msg.targetId ? sanitizeText(msg.targetId, '', 80) : undefined;
+          const payload = JSON.stringify({
+            type: 'player_interact',
+            eventId: typeof msg.eventId === 'string' ? msg.eventId.slice(0, 64) : `evt_${Date.now()}`,
+            fromId: currentPlayerId,
+            fromName: sender.name,
+            targetId,
+            action,
+            damage: action === 'attack' ? clampNumber(msg.damage, 2, 1, 12) : undefined,
+            itemId: action === 'gift' && typeof msg.itemId === 'string' ? sanitizeText(msg.itemId, '', 48) : undefined,
+            itemName: action === 'gift' && typeof msg.itemName === 'string' ? sanitizeText(msg.itemName, '', 48) : undefined,
+            count: action === 'gift' ? clampNumber(msg.count, 1, 1, 16) : undefined
+          });
+
+          if (targetId && room.players.has(targetId)) {
+            const target = room.players.get(targetId)!;
+            if (target.ws.readyState === WebSocket.OPEN) {
+              target.ws.send(payload);
+            }
+          } else {
+            room.players.forEach((p) => {
+              if (p.id !== currentPlayerId && p.ws.readyState === WebSocket.OPEN) {
+                p.ws.send(payload);
+              }
+            });
+          }
         } else if (msg.type === 'chat_message') {
           if (!currentRoomId || !currentPlayerId) return;
           const room = gameRooms.get(currentRoomId);
@@ -385,11 +677,13 @@ async function startServer() {
           const player = room.players.get(currentPlayerId);
           if (!player) return;
 
-          const safeChatMsg = sanitizeText(msg.message, '', 150);
-          if (!safeChatMsg) return;
+          const rawSafeMsg = sanitizeText(msg.message, '', 150);
+          if (!rawSafeMsg) return;
+          const { cleanText: safeChatMsg } = sanitizeChatText(rawSafeMsg);
 
+          const rawChatId = typeof msg.chatId === 'string' ? sanitizeText(msg.chatId, '', 64).replace(/[^a-zA-Z0-9_-]/g, '') : '';
           const chat = {
-            id: `msg_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+            id: rawChatId || `msg_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
             senderId: currentPlayerId,
             senderName: player.name,
             message: safeChatMsg,
@@ -474,6 +768,11 @@ async function startServer() {
   });
 
   app.post('/api/servers/create', (req, res) => {
+    const createRate = checkCreateRoomRateLimit(getClientIp(req));
+    if (!createRate.allowed) {
+      res.setHeader('Retry-After', String(createRate.retryAfterSec));
+      return res.status(429).json({ error: '建立房間過於頻繁，請稍候再試。' });
+    }
     if (gameRooms.size >= 100) {
       return res.status(429).json({ error: '房間數量已達伺服器上限' });
     }
@@ -492,16 +791,20 @@ async function startServer() {
     ) as GameRoom['gameMode'];
     const isPrivate = Boolean(rawBody.isPrivate);
 
+    const seed =
+      typeof rawBody.seed === 'number' && Number.isFinite(rawBody.seed)
+        ? Math.floor(rawBody.seed)
+        : Math.floor(Math.random() * 999999);
     const roomCode = `ROOM-${Math.floor(Math.random() * 8999 + 1000)}`;
     const id = `custom_${roomCode}`;
     const newRoom: GameRoom = {
       id,
       name: safeName || `自訂房間 [${roomCode}]`,
-      ip: `custom.mineclone.net:${Math.floor(Math.random() * 9000 + 20000)}`,
-      motd: `${safeCreator} 的多人冒險房間！歡迎大家一起來蓋建築打怪！`,
+      ip: `custom.rickie2015.net:${Math.floor(Math.random() * 9000 + 20000)}`,
+      motd: `${safeCreator} 的 WebRTC 多人冒險房間！歡迎大家一起來蓋建築互動！`,
       worldType,
       gameMode,
-      seed: Math.floor(Math.random() * 999999),
+      seed,
       maxPlayers: 20,
       isOfficial: false,
       isPrivate,
@@ -526,205 +829,187 @@ async function startServer() {
     res.json({ success: true, server: { ...newRoom, players: undefined } });
   });
 
-  // Initialize Gemini API client lazily if key exists
-  let aiClient: GoogleGenAI | null = null;
-  function getAIClient(): GoogleGenAI | null {
-    if (!aiClient && process.env.GEMINI_API_KEY) {
-      aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    }
-    return aiClient;
-  }
+  // Google Play Trusted Web Activity (TWA) Digital Asset Links
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const packageName = (process.env.ANDROID_PACKAGE_NAME || 'com.rickie2015.voxelworld')
+      .trim()
+      .replace(/[^a-zA-Z0-9._]/g, '') || 'com.rickie2015.voxelworld';
+    const rawFingerprints = (process.env.ANDROID_ASSETLINKS_SHA256 || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$/.test(s));
 
-  // Health check API
-  app.get('/api/health', (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+
+    if (rawFingerprints.length > 0) {
+      return res.json([
+        {
+          relation: ['delegate_permission/common.handle_all_urls'],
+          target: {
+            namespace: 'android_app',
+            package_name: packageName,
+            sha256_cert_fingerprints: rawFingerprints
+          }
+        }
+      ]);
+    }
+
+    const candidates = [
+      path.join(process.cwd(), 'public', '.well-known', 'assetlinks.json'),
+      path.join(process.cwd(), 'dist', '.well-known', 'assetlinks.json')
+    ];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        return res.sendFile(filePath);
+      }
+    }
+    return res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: packageName,
+          sha256_cert_fingerprints: ['REPLACE_WITH_YOUR_GOOGLE_PLAY_APP_SIGNING_SHA256_FINGERPRINT']
+        }
+      }
+    ]);
+  });
+
+  // Google Play Console mandatory public Privacy Policy & Account Deletion URLs
+  const sendStaticLegalPage = (res: Response, filename: string) => {
+    const candidates =
+      process.env.NODE_ENV === 'production'
+        ? [path.join(process.cwd(), 'dist', filename), path.join(process.cwd(), 'public', filename)]
+        : [path.join(process.cwd(), 'public', filename), path.join(process.cwd(), 'dist', filename)];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        return res.sendFile(filePath);
+      }
+    }
+    return res.status(404).send('Not Found');
+  };
+
+  app.get(['/privacy', '/privacy-policy'], (_req, res) => {
+    sendStaticLegalPage(res, 'privacy-policy.html');
+  });
+
+  app.get(['/delete-account', '/data-deletion'], (_req, res) => {
+    sendStaticLegalPage(res, 'delete-account.html');
+  });
+
+  // Public read-only game metadata for external link readers / public webpage inspection
+  app.get('/public-info.json', (_req, res) => {
+    const publicUrl =
+      (process.env.APP_URL || 'https://ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app').replace(/\/+$/, '');
     res.json({
-      status: 'ok',
-      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY)
+      name: '盜版Rickie -2015 - 方塊沙盒世界',
+      shortName: 'Rickie2015',
+      publicUrl,
+      installableSoftware: true,
+      googlePlayReady: true,
+      packageId: process.env.ANDROID_PACKAGE_NAME || 'com.rickie2015.voxelworld',
+      privacyPolicyUrl: `${publicUrl}/privacy`,
+      dataDeletionUrl: `${publicUrl}/delete-account`,
+      assetLinksUrl: `${publicUrl}/.well-known/assetlinks.json`,
+      platforms: ['Windows', 'macOS', 'Android', 'iOS', 'Web'],
+      features: [
+        '3D Voxel Sandbox (Survival / Creative / Aether Heaven / Sun / Moon / Cosmos)',
+        'WebRTC Real-Time Multiplayer & In-Game Chat',
+        'Friends & World Invitations',
+        'Education Edition (Blackboard / Whiteboard, Chemistry & 15 Classroom Items)',
+        'PWA Standalone Desktop & Mobile Software Install',
+        'Android Trusted Web Activity (TWA) & Google Play Billing Integration'
+      ]
     });
   });
 
-  // Game AI Guide API endpoint
-  app.post('/api/chat-ai-guide', async (req, res) => {
-    try {
-      const rawMessage = req.body?.message;
-      const history = req.body?.history;
-      if (!rawMessage || typeof rawMessage !== 'string') {
-        return res.status(400).json({ error: 'Message is required' });
-      }
-      const message = sanitizeText(rawMessage, '', 1000);
-      if (!message) {
-        return res.status(400).json({ error: 'Message cannot be empty' });
-      }
-
-      const client = getAIClient();
-
-      const gameSystemInstruction = `你是一位精通《MineClone 3D》(盜版 3D Web Edition) 的專業「遊戲大師 AI 導遊」。
-你的任務是熱情、幽默、具體且清晰地向玩家介紹這款遊戲、它的世界觀、核心玩法、生存技巧、天堂以太世界與控制方式。
-
-【遊戲全貌與核心特色】：
-1. 遊戲背景：這是基於 Three.js 與 React 打造的高性能 3D 體素沙盒冒險世界，向經典 Minecraft 致敬，並加入全新的「天堂以太世界 (The Aether)」、自由創世界系統、市集積分商城與 Google 雲端存檔。
-2. 世界維度：
-   - 🌲 主世界 (Overworld)：經典地貌，有茂密林地、橡木/樺木、綠地、沙灘、水源與隨機生成的村民聚落，草地上有可愛小野兔跳躍。
-   - ☁️ 天堂以太世界 (The Aether)：浮空神聖群島，漂浮於水晶雲海之上，擁有以太水晶石、聖光天穹與專屬金色生態。
-   - 🏔️ 高聳山脈 (High Mountains)：千仞絕壁、險峻陡坡，適合冒險家攀爬挑戰。
-   - 🟩 超平坦 (Superflat)：無限延伸的平整綠茵，建築狂熱者的無障礙畫布。
-3. 核心玩法機制：
-   - 採集與挖掘：赤手空拳可伐木取得原木；使用鎬子可快速開採石頭、煤礦、鐵礦、金礦、綠寶石與鑽石。
-   - 合成系統：按 [E] 鍵開啟 36 格背包與內建 3x3 合成台，可合成木棒、木鎬、石鎬、鐵鎬、鑽石劍、火把等必備工具。
-   - 生存與生命值：生存模式有生命值 (20 HP) 與飢餓度 (20)。受到摔落傷害或骷髏攻擊會扣血；飢餓度過低無法回血；可食用野兔掉落的兔肉或麵包恢復生命與體力。
-   - 重生保護：每次進入世界或重生享有 5 秒無敵保護（畫面上方有盾牌徽章），免於剛進遊戲就被偷襲！
-   - 晝夜循環與怪物：夜晚或雷暴時會生成手持骨弓的骷髏神射手，需要走位或合成武器迎擊；白天陽光可使能見度提升。
-   - 創造模式：無限方塊供給，無生命飢餓限制，雙擊空白鍵即可切換自由飛行！
-4. 操作控制：
-   - 電腦模式：[W][A][S][D] 移動，[空白鍵] 跳躍，數字鍵 [1]-[9] 或滾輪切換快捷欄，滑鼠 [左鍵] 挖掘/攻擊，滑鼠 [右鍵] 放置方塊/吃食物/與村民交易，[E] 開啟背包，[ESC] 暫停選單。
-   - 手機與平板模式：點擊頂部或選單中的觸控模式開關，即可開啟虛擬觸控搖桿、跳躍、挖掘、放置、飛行與視角滑動按鍵。
-5. 經濟與市集 (Marketplace)：
-   - 設有積分商城，積分額度由 100 ～ 10,000 點，價格由 100 ～ 400 NT$。
-   - 玩家可購買積分並在市集中兌換「天堂水晶神鎬」、「熾焰以太聖劍」、「天使飛行羽翼」與「終極資源箱」等強大福利。
-6. 帳號與存檔：
-   - 支援 Google 帳號登入，保障安全驗證與信箱/意見箱功能，並支援將世界存檔匯出 JSON 備份檔。
-
-【回答風格要求】：
-- 語氣親切、專業、富有冒險精神。
-- 善用粗體、重點列表與恰當的遊戲 Emoji (如 🌲, ⛏️, ☁️, 🛡️, ⚔️, 🍞, 🪙) 排版，使內容極具可讀性。
-- 如果玩家詢問新手攻略，給出清晰的「第 1 天生存清單」；如果問天堂世界，介紹浮島與飛行特色；如果問操作或市集，詳細引導按鍵與功能。`;
-
-      if (client) {
-        const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
-        if (Array.isArray(history)) {
-          for (const item of history.slice(-6)) {
-            if (item && typeof item.text === 'string') {
-              const safeHistText = sanitizeText(item.text, '', 1000);
-              if (safeHistText) {
-                contents.push({
-                  role: item.role === 'model' ? 'model' : 'user',
-                  parts: [{ text: safeHistText }]
-                });
-              }
-            }
-          }
-        }
-        contents.push({
-          role: 'user',
-          parts: [{ text: message }]
-        });
-
-        const response = await client.models.generateContent({
-          model: 'gemini-3.8-flash',
-          contents,
-          config: {
-            systemInstruction: gameSystemInstruction,
-            temperature: 0.7,
-            maxOutputTokens: 1000
-          }
-        });
-
-        const reply = response.text || '抱歉，我剛剛稍微發呆了一下，請再問我一次關於遊戲的玩法吧！';
-        return res.json({ reply });
-      }
-
-      // Offline / Fallback response if GEMINI_API_KEY is not configured
-      let fallbackReply = '';
-      const lower = message.toLowerCase();
-
-      if (lower.includes('介紹') || lower.includes('特色') || lower.includes('什麼遊戲') || lower.includes('世界觀')) {
-        fallbackReply = `### 🎮 《MineClone 3D (盜版 3D)》遊戲特色介紹
-
-歡迎來到這款基於 Three.js 打造的高自由度 3D 體素方塊沙盒世界！
-
-🌟 **核心核心特色**：
-1. **多重世界維度**：
-   - 🌲 **主世界**：原汁原味的自然群系、茂密森林、河流、隨機生成的友好村民村莊與漫步野兔。
-   - ☁️ **天堂以太世界 (The Aether)**：懸浮於萬米高空的浮空島嶼、水晶雲海與金色天穹。
-   - 🏔️ **高聳山脈** 與 🟩 **超平坦** 地圖隨心挑選。
-2. **完整生存與創造系統**：
-   - **生存模式**：砍樹、挖礦、合成工具、捕食野兔維持飽食度、對抗夜間遊蕩的骷髏射手。享有 **5 秒無敵重生保護**！
-   - **創造模式**：無限資源、雙擊空白鍵翱翔天際，自由打造專屬奇蹟建築。
-3. **🛒 市集積分商城**：
-   - 購買 100 ～ 10,000 點積分（價格 NT$ 100 ～ 400），兌換神級水晶鎬與以太飛行羽翼！
-4. **👤 Google 帳號與雲端存檔**：
-   - 支援 Google 帳號一鍵登入，世界進度隨時備份至 Google Drive！`;
-      } else if (lower.includes('新手') || lower.includes('第一天') || lower.includes('合成') || lower.includes('玩法') || lower.includes('開局')) {
-        fallbackReply = `### ⛏️ 新手第一天生存指南與合成攻略
-
-剛進入世界的冒險家，請按照以下步驟快速度過第一天：
-
-1. **赤手空拳砍樹** 🪵
-   - 朝著附近的樹木按住【滑鼠左鍵】，採集 3～5 塊原木。
-2. **打開背包與合成** 🎒
-   - 按下鍵盤 **[E]** 鍵打開 36 格背包與 3x3 合成台。
-   - 將原木分解為【木材】，用 2 塊木材合成【木棒】。
-   - 再用 3 塊木材 + 2 根木棒合成【木鎬】，邁入石器時代！
-3. **開採石頭升級石鎬** 🪨
-   - 用木鎬挖掘地面下的鵝卵石，合成更堅固的【石鎬】與【石劍】。
-4. **獲取食物維持飽食度** 🍞
-   - 尋找在草原跳躍的小野兔，擊敗野兔可取得兔肉。在背包手持右鍵食用補充飢餓度與血量。
-5. **夜晚防禦** 💀
-   - 天黑時骷髏射手會出沒，記得蓋起簡單避難所，或是手持武器進行反擊！`;
-      } else if (lower.includes('天堂') || lower.includes('以太') || lower.includes('aether')) {
-        fallbackReply = `### ☁️ 天堂以太世界 (The Aether) 玩法揭秘
-
-天堂是本版本最盛大的全新維度：
-- **浮島地貌**：巨大的空島懸浮在無盡雲海之上，島上有以太神聖草地、發光水晶石塊與純淨水源。
-- **前往方法**：在遊戲頂部點擊【☁️ 往天堂】或在建立世界時選擇【☁️ 天堂世界】即可直接體驗。
-- **探險建議**：小心不要踩空掉落虛空！建議在市集兌換【天使以太羽翼】或開啟創造模式飛行，盡情俯瞰壯闊的金色雲海！`;
-      } else if (lower.includes('操作') || lower.includes('按鍵') || lower.includes('手機')) {
-        fallbackReply = `### 🎮 全平台操作按鍵對照表
-
-💻 **電腦鍵盤與滑鼠**：
-- **移動**：\`W\` / \`A\` / \`S\` / \`D\`
-- **跳躍**：\`空白鍵 (Space)\`（創造模式雙擊切換飛行）
-- **挖掘 / 攻擊**：\`滑鼠左鍵\`
-- **放置方塊 / 互動 / 吃食物**：\`滑鼠右鍵\`
-- **背包 / 合成台**：\`E\` 鍵
-- **快捷欄**：數字鍵 \`1\` ～ \`9\` 或滑鼠滾輪
-- **選單 / 暫停**：\`ESC\` 鍵
-
-📱 **手機虛擬按鈕**：
-- 點擊頂部【手機模式】開關，左下角可使用搖桿走動，右側提供跳躍、挖掘、放置與視角滑動面板！`;
-      } else if (lower.includes('市集') || lower.includes('積分') || lower.includes('買') || lower.includes('nt')) {
-        fallbackReply = `### 🪙 市集與積分商城指南
-
-在主選單或遊戲內頂部點擊【🛒 市集】，即可進入商城：
-- **積分定價**：由 100 積分 (NT$ 100) 到 10,000 積分 (NT$ 400)，檔位越高贈送越多！
-- **積分兌換好禮**：
-  - ⚡ **天堂水晶神鎬** (300 積分)：挖掘速度倍增
-  - ⚔️ **熾焰以太聖劍** (500 積分)：強力對抗夜間怪物
-  - 🪽 **天使以太羽翼** (800 積分)：解鎖任意維度飛行
-  - 💎 **終極建造資源箱** (600 積分)：鑽石、黃金一應俱全
-- 登入 **Google 帳號** 即可永久保留您的積分與兌換記錄！`;
-      } else {
-        fallbackReply = `### 🤖 遊戲導師解答：${message}
-
-很高興為您解答！在《MineClone 3D》中：
-- 自由探索由隨機種子碼生成的無限世界，體驗經典的伐木、挖礦、合成與建築樂趣。
-- 您可以隨時按 **[E]** 開啟合成背包，使用 **[ESC]** 開啟世界保存與設定。
-- 想要體驗更刺激的挑戰，可以前往【☁️ 天堂以太世界】，或在【🛒 市集】升級強力裝備。
-- 隨時登入您的 **Google 帳號**，即可保障存檔安全並累積專屬積分！
-
-您還想了解合成配方、村民交易、手機操作還是戰鬥技巧呢？歡迎隨時問我！`;
-      }
-
-      return res.json({ reply: fallbackReply });
-    } catch (error: unknown) {
-      console.error('AI Guide error:', error);
-      return res.status(500).json({
-        error: 'Failed to process AI guide request'
-      });
-    }
+  // Health check API
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok'
+    });
   });
 
-  // Vite middleware setup
+  // Vite middleware setup (HMR & Vite WS disabled by default behind proxy unless ENABLE_HMR=true)
   if (process.env.NODE_ENV !== 'production') {
+    if (!enableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        res.type('application/javascript').send(`
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+export function updateStyle(id, content) {
+  if (linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id="' + CSS.escape(id) + '"]').forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {}
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: enableHmr ? undefined : false,
+        hmr: enableHmr ? { server } : false,
+        watch: enableHmr ? {} : null
+      },
       appType: 'spa'
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

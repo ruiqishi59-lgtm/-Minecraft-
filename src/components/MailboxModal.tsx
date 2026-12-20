@@ -44,12 +44,14 @@ import {
   signInWithGoogleFirebase,
   subscribeAuthState,
   OperationType,
-  handleFirestoreError
+  handleFirestoreError,
+  isFirestoreOfflineError
 } from '../firebase';
 import { loginWithGoogleAccount } from '../utils/googleAuth';
 import { buildFeedbackMailtoUrl, sendFeedbackViaGmail } from '../utils/gmailSender';
 import { getDeviceCategory, DeviceCategory } from '../utils/device';
 import { soundManager } from '../game/audio';
+import { useTr } from '../i18nContext';
 
 export interface MailboxDoc {
   id: string;
@@ -97,17 +99,17 @@ const CATEGORY_LABELS: Record<FeedbackDoc['category'], string> = {
   other: '📝 其他意見'
 };
 
-function formatTimestamp(ts: Timestamp | null): string {
-  if (!ts || typeof ts.toDate !== 'function') return '剛剛';
+function formatTimestamp(ts: Timestamp | null, localeCode: string, justNowLabel: string): string {
+  if (!ts || typeof ts.toDate !== 'function') return justNowLabel;
   try {
-    return ts.toDate().toLocaleString('zh-TW', {
+    return ts.toDate().toLocaleString(localeCode, {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit'
     });
   } catch {
-    return '剛剛';
+    return justNowLabel;
   }
 }
 
@@ -117,6 +119,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
   initialTab = 'mailbox',
   onUnreadCountChange
 }) => {
+  const { tr, localeCode } = useTr();
   const [activeTab, setActiveTab] = useState<'mailbox' | 'feedback' | 'admin'>(initialTab);
   const [fbUser, setFbUser] = useState<User | null>(() => auth.currentUser);
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -254,11 +257,15 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
           emitMerged();
         },
         (err) => {
+          if (isFirestoreOfflineError(err)) {
+            setErrorMsg(tr('目前處於離線狀態，待連線恢復後將自動同步信箱訊息。'));
+            return;
+          }
           console.error(err);
           try {
             handleFirestoreError(err, OperationType.LIST, 'mailbox');
           } catch (e) {
-            setErrorMsg(e instanceof Error ? e.message : '讀取信箱失敗');
+            setErrorMsg(e instanceof Error ? tr(e.message) : tr('讀取信箱失敗'));
           }
         }
       )
@@ -273,7 +280,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
           snap.forEach((docSnap) => buckets.byUid.set(docSnap.id, toDoc(docSnap)));
           emitMerged();
         },
-        (err) => console.error('Mailbox uid listener error:', err)
+        (err) => {
+          if (!isFirestoreOfflineError(err)) {
+            console.warn('Mailbox uid listener warning:', err);
+          }
+        }
       )
     );
 
@@ -290,7 +301,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
             snap.forEach((docSnap) => buckets.byEmail.set(docSnap.id, toDoc(docSnap)));
             emitMerged();
           },
-          (err) => console.error('Mailbox email listener error:', err)
+          (err) => {
+            if (!isFirestoreOfflineError(err)) {
+              console.warn('Mailbox email listener warning:', err);
+            }
+          }
         )
       );
     }
@@ -304,7 +319,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
             snap.forEach((docSnap) => buckets.adminAll.set(docSnap.id, toDoc(docSnap)));
             emitMerged();
           },
-          (err) => console.error('Admin mailbox listener error:', err)
+          (err) => {
+            if (!isFirestoreOfflineError(err)) {
+              console.warn('Admin mailbox listener warning:', err);
+            }
+          }
         )
       );
     }
@@ -348,7 +367,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         );
         setMyFeedbacks(list);
       },
-      (err) => console.error('My feedback listener error:', err)
+      (err) => {
+        if (!isFirestoreOfflineError(err)) {
+          console.warn('My feedback listener warning:', err);
+        }
+      }
     );
 
     let unsubAdmin: (() => void) | null = null;
@@ -364,7 +387,9 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
           setAllFeedbacks(list);
         },
         (err) => {
-          console.error('Admin feedback listener error:', err);
+          if (!isFirestoreOfflineError(err)) {
+            console.warn('Admin feedback listener warning:', err);
+          }
         }
       );
     }
@@ -402,17 +427,17 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       loginWithGoogleAccount({
         id: user.uid,
         email: user.email || '',
-        name: user.displayName || user.email?.split('@')[0] || '冒險家',
+        name: user.displayName || user.email?.split('@')[0] || tr('冒險家'),
         avatar: user.photoURL || undefined
       });
       soundManager.playCraftSuccess();
       showToast(
         isAdminUser(user)
-          ? `👑 已以管理員 ${ADMIN_EMAIL} 登入，完整信箱與意見箱管理權限已開啟！`
-          : '✅ Google 帳號登入成功！'
+          ? tr('👑 已以管理員 {email} 登入，完整信箱與意見箱管理權限已開啟！', { email: ADMIN_EMAIL })
+          : tr('✅ Google 帳號登入成功！')
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Google 登入失敗，請稍後再試。');
+      setErrorMsg(err instanceof Error ? tr(err.message) : tr('Google 登入失敗，請稍後再試。'));
     } finally {
       setIsSigningIn(false);
     }
@@ -458,7 +483,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
     const cleanSubject = fbSubject.trim().slice(0, 120);
     const cleanMessage = fbMessage.trim().slice(0, 2000);
     if (!cleanSubject || !cleanMessage) {
-      setErrorMsg('請填寫意見主旨與詳細內容。');
+      setErrorMsg(tr('請填寫意見主旨與詳細內容。'));
       return;
     }
 
@@ -490,18 +515,18 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       }
 
       if (!currentUser || !currentUser.email) {
-        throw new Error('請先完成 Google 登入驗證。');
+        throw new Error(tr('請先完成 Google 登入驗證。'));
       }
 
       loginWithGoogleAccount({
         id: currentUser.uid,
         email: currentUser.email,
-        name: currentUser.displayName || currentUser.email.split('@')[0] || '冒險家',
+        name: currentUser.displayName || currentUser.email.split('@')[0] || tr('冒險家'),
         avatar: currentUser.photoURL || undefined
       });
 
       const fbRef = doc(collection(db, 'feedbacks'));
-      const senderName = (currentUser.displayName || currentUser.email.split('@')[0] || '冒險家').slice(0, 64);
+      const senderName = (currentUser.displayName || currentUser.email.split('@')[0] || tr('冒險家')).slice(0, 64);
       const senderEmail = currentUser.email.trim().toLowerCase().slice(0, 160);
 
       let emailSentSuccess = false;
@@ -509,7 +534,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         await sendFeedbackViaGmail(accessToken, {
           senderName,
           senderEmail,
-          categoryLabel: CATEGORY_LABELS[pendingFeedbackConfirm.category],
+          categoryLabel: tr(CATEGORY_LABELS[pendingFeedbackConfirm.category]),
           subject: pendingFeedbackConfirm.subject,
           message: pendingFeedbackConfirm.message,
           deviceType: pendingFeedbackConfirm.deviceType,
@@ -543,8 +568,8 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         'gmail_send',
         deviceCategory,
         emailSentSuccess
-          ? `透過意見箱寄送郵件至 ${ADMIN_EMAIL}`
-          : '送出意見箱回饋至雲端信箱'
+          ? tr('透過意見箱寄送郵件至 {email}', { email: ADMIN_EMAIL })
+          : tr('送出意見箱回饋至雲端信箱')
       );
 
       setFbSubject('');
@@ -554,11 +579,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       soundManager.playCraftSuccess();
       showToast(
         emailSentSuccess
-          ? `📧 您的意見已寄送電子郵件至 ${ADMIN_EMAIL}，並同步保存至意見箱！`
-          : '✅ 您的意見已儲存至雲端意見箱，管理員將會審閱並透過信箱回覆！'
+          ? tr('📧 您的意見已寄送電子郵件至 {email}，並同步保存至意見箱！', { email: ADMIN_EMAIL })
+          : tr('✅ 您的意見已儲存至雲端意見箱，管理員將會審閱並透過信箱回覆！')
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '送出意見時發生錯誤，請稍後再試。');
+      setErrorMsg(err instanceof Error ? tr(err.message) : tr('送出意見時發生錯誤，請稍後再試。'));
     } finally {
       setIsSubmittingFeedback(false);
     }
@@ -583,7 +608,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         !body ||
         (adminComposeMode === 'direct' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail))
       ) {
-        throw new Error('請填寫有效的收件 Email 格式、標題與內容。');
+        throw new Error(tr('請填寫有效的收件 Email 格式、標題與內容。'));
       }
 
       const mailRef = doc(collection(db, 'mailbox'));
@@ -593,7 +618,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
           recipientUid: adminComposeMode === 'broadcast' ? 'ALL' : '',
           recipientEmail: targetEmail,
           senderEmail: ADMIN_EMAIL,
-          senderName: 'Rickie 官方管理員',
+          senderName: tr('Rickie 官方管理員'),
           title,
           body,
           type: adminMsgType,
@@ -610,7 +635,9 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         fbUser,
         'admin_mail',
         deviceCategory,
-        adminComposeMode === 'broadcast' ? '發送全服信箱公告' : `發送私人信件至 ${targetEmail}`
+        adminComposeMode === 'broadcast'
+          ? tr('發送全服信箱公告')
+          : tr('發送私人信件至 {email}', { email: targetEmail })
       );
 
       setAdminMsgTitle('');
@@ -620,11 +647,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       soundManager.playCraftSuccess();
       showToast(
         adminComposeMode === 'broadcast'
-          ? '📢 全服信箱公告已成功發送給所有玩家！'
-          : `✉️ 私人信件已成功發送至 ${targetEmail} 的遊戲信箱！`
+          ? tr('📢 全服信箱公告已成功發送給所有玩家！')
+          : tr('✉️ 私人信件已成功發送至 {email} 的遊戲信箱！', { email: targetEmail })
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '發送信箱訊息失敗');
+      setErrorMsg(err instanceof Error ? tr(err.message) : tr('發送信箱訊息失敗'));
     } finally {
       setIsSendingAdminMail(false);
     }
@@ -635,7 +662,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
     if (!fbUser || !isAdmin || !replyTargetFeedback) return;
     const replyClean = adminReplyText.trim().slice(0, 2000);
     if (!replyClean) {
-      setErrorMsg('請輸入回覆內容。');
+      setErrorMsg(tr('請輸入回覆內容。'));
       return;
     }
 
@@ -659,9 +686,12 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
           recipientUid: replyTargetFeedback.senderUid,
           recipientEmail: replyTargetFeedback.senderEmail.trim().toLowerCase(),
           senderEmail: ADMIN_EMAIL,
-          senderName: 'Rickie 官方回覆',
-          title: `意見回覆：${replyTargetFeedback.subject}`.slice(0, 120),
-          body: `感謝您的意見回饋！\n\n【您的意見】\n${replyTargetFeedback.message.slice(0, 500)}\n\n【管理員回覆】\n${replyClean}`.slice(0, 2000),
+          senderName: tr('Rickie 官方回覆'),
+          title: tr('意見回覆：{subj}', { subj: replyTargetFeedback.subject }).slice(0, 120),
+          body: tr('感謝您的意見回饋！\n\n【您的意見】\n{orig}\n\n【管理員回覆】\n{reply}', {
+            orig: replyTargetFeedback.message.slice(0, 500),
+            reply: replyClean
+          }).slice(0, 2000),
           type: 'reply',
           relatedFeedbackId: replyTargetFeedback.id,
           isRead: false,
@@ -676,15 +706,15 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         fbUser,
         'admin_mail',
         deviceCategory,
-        `回覆玩家意見 (${replyTargetFeedback.id})`
+        tr('回覆玩家意見 ({id})', { id: replyTargetFeedback.id })
       );
 
       setReplyTargetFeedback(null);
       setAdminReplyText('');
       soundManager.playCraftSuccess();
-      showToast(`✅ 已回覆意見並送達 ${replyTargetFeedback.senderName} 的遊戲信箱！`);
+      showToast(tr('✅ 已回覆意見並送達 {name} 的遊戲信箱！', { name: replyTargetFeedback.senderName }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '回覆意見失敗');
+      setErrorMsg(err instanceof Error ? tr(err.message) : tr('回覆意見失敗'));
     } finally {
       setIsSendingAdminMail(false);
     }
@@ -709,16 +739,16 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       if (kind === 'mailbox') {
         await deleteDoc(doc(db, 'mailbox', id));
         if (selectedMail?.id === id) setSelectedMail(null);
-        showToast('🗑️ 信件已刪除。');
+        showToast(tr('🗑️ 信件已刪除。'));
       } else {
         await deleteDoc(doc(db, 'feedbacks', id));
-        showToast('🗑️ 意見記錄已刪除。');
+        showToast(tr('🗑️ 意見記錄已刪除。'));
       }
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.DELETE, `${kind === 'mailbox' ? 'mailbox' : 'feedbacks'}/${id}`);
       } catch (e) {
-        setErrorMsg(e instanceof Error ? e.message : '刪除失敗');
+        setErrorMsg(e instanceof Error ? tr(e.message) : tr('刪除失敗'));
       }
     } finally {
       setPendingDeleteConfirm(null);
@@ -747,17 +777,17 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-black text-amber-300">
-                  遊戲信箱 & 意見箱中心
+                  {tr('遊戲信箱 & 意見箱中心')}
                 </h2>
                 {isAdmin && (
                   <span className="flex items-center gap-1 rounded border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                     <Crown className="h-3 w-3" />
-                    管理員權限 ({ADMIN_EMAIL})
+                    {tr('管理員權限 ({email})', { email: ADMIN_EMAIL })}
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-stone-400">
-                意見寄送對象：{ADMIN_EMAIL} • 信箱訊息專屬授權管理
+                {tr('意見寄送對象：{email} • 信箱訊息專屬授權管理', { email: ADMIN_EMAIL })}
               </p>
             </div>
           </div>
@@ -775,13 +805,13 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={handleGoogleSignIn}
                 className="min-h-[40px] rounded-lg border border-blue-400/60 bg-white px-3 py-1.5 text-xs font-bold text-stone-900 hover:bg-stone-100"
               >
-                {isSigningIn ? '登入中...' : 'Google 登入'}
+                {tr(isSigningIn ? '登入中...' : 'Google 登入')}
               </button>
             )}
 
             <button
               onClick={onClose}
-              aria-label="關閉信箱與意見箱"
+              aria-label={tr('關閉信箱與意見箱')}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-300 hover:bg-rose-700 hover:text-white transition-colors"
             >
               <X className="h-5 w-5" />
@@ -800,7 +830,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
             }`}
           >
             <Inbox className="h-4 w-4" />
-            <span>玩家信箱</span>
+            <span>{tr('玩家信箱')}</span>
             {unreadCount > 0 && (
               <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-black text-white tabular-nums">
                 {unreadCount}
@@ -817,7 +847,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
             }`}
           >
             <MessageSquarePlus className="h-4 w-4" />
-            <span>意見箱 (寄信給 Rickie)</span>
+            <span>{tr('意見箱 (寄信給 Rickie)')}</span>
           </button>
 
           <button
@@ -829,7 +859,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
             }`}
           >
             <ShieldCheck className="h-4 w-4" />
-            <span>管理發信權限 ({ADMIN_EMAIL.split('@')[0]})</span>
+            <span>{tr('管理發信權限 ({name})', { name: ADMIN_EMAIL.split('@')[0] })}</span>
             {isAdmin && unreadAdminFeedbackCount > 0 && (
               <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-stone-950 tabular-nums">
                 {unreadAdminFeedbackCount}
@@ -869,10 +899,11 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                   <Inbox className="h-8 w-8" />
                 </div>
                 <div className="max-w-md space-y-2">
-                  <h3 className="text-base font-black text-white">登入 Google 帳號以開啟個人信箱</h3>
+                  <h3 className="text-base font-black text-white">{tr('登入 Google 帳號以開啟個人信箱')}</h3>
                   <p className="text-xs text-stone-400 leading-relaxed">
-                    為了保護您的信件隱私，玩家信箱須先完成 Google 帳號驗證。登入後即可收取管理員{' '}
-                    <span className="text-amber-300">{ADMIN_EMAIL}</span> 發送的公告與回覆！
+                    {tr('為了保護您的信件隱私，玩家信箱須先完成 Google 帳號驗證。登入後即可收取管理員 ')}
+                    <span className="text-amber-300">{ADMIN_EMAIL}</span>
+                    {tr(' 發送的公告與回覆！')}
                   </p>
                 </div>
                 <button
@@ -887,7 +918,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                     <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
                     <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
                   </svg>
-                  <span>{isSigningIn ? '登入驗證中...' : 'Sign in with Google'}</span>
+                  <span>{isSigningIn ? tr('登入驗證中...') : 'Sign in with Google'}</span>
                 </button>
               </div>
             ) : (
@@ -895,14 +926,14 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 {/* Mail List */}
                 <div className="flex flex-col border-b md:border-b-0 md:border-r border-stone-800 bg-[#181818] md:col-span-5 overflow-hidden max-h-[42dvh] md:max-h-none">
                   <div className="flex items-center justify-between border-b border-stone-800 px-4 py-2.5 text-xs text-stone-400">
-                    <span>收件夾（共 {mailboxItems.length} 封）</span>
-                    <span className="text-amber-300 font-bold">未讀 {unreadCount}</span>
+                    <span>{tr('收件夾（共 {n} 封）', { n: mailboxItems.length })}</span>
+                    <span className="text-amber-300 font-bold">{tr('未讀 {n}', { n: unreadCount })}</span>
                   </div>
                   <div className="flex-1 overflow-y-auto p-2.5 space-y-2 touch-pan-y">
                     {mailboxItems.length === 0 ? (
                       <div className="flex h-40 flex-col items-center justify-center text-center text-xs text-stone-500">
                         <Inbox className="h-8 w-8 mb-2 opacity-40" />
-                        <p>目前信箱沒有訊息</p>
+                        <p>{tr('目前信箱沒有訊息')}</p>
                       </div>
                     ) : (
                       mailboxItems.map((mail) => {
@@ -924,19 +955,19 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-stone-800 text-amber-300">
                                 {mail.recipientType === 'broadcast'
-                                  ? '📢 全服公告'
+                                  ? tr('📢 全服公告')
                                   : mail.type === 'reply'
-                                  ? '💬 意見回覆'
-                                  : '✉️ 私人信件'}
+                                  ? tr('💬 意見回覆')
+                                  : tr('✉️ 私人信件')}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 {unread && (
                                   <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-black text-white">
-                                    未讀
+                                    {tr('未讀')}
                                   </span>
                                 )}
                                 <span className="text-[10px] text-stone-500">
-                                  {formatTimestamp(mail.createdAt)}
+                                  {formatTimestamp(mail.createdAt, localeCode, tr('剛剛'))}
                                 </span>
                               </div>
                             </div>
@@ -944,7 +975,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                               {mail.title}
                             </div>
                             <div className="mt-0.5 text-[11px] text-stone-400 truncate">
-                              來自：{mail.senderName} ({mail.senderEmail})
+                              {tr('來自：{name} ({email})', { name: mail.senderName, email: mail.senderEmail })}
                             </div>
                           </button>
                         );
@@ -961,19 +992,19 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                              {selectedMail.recipientType === 'broadcast' ? '全服系統公告' : '專屬玩家信件'}
+                              {tr(selectedMail.recipientType === 'broadcast' ? '全服系統公告' : '專屬玩家信件')}
                             </span>
                             <span className="text-xs text-stone-400">
-                              {formatTimestamp(selectedMail.createdAt)}
+                              {formatTimestamp(selectedMail.createdAt, localeCode, tr('剛剛'))}
                             </span>
                           </div>
                           <h3 className="mt-2 text-lg font-black text-white">
                             {selectedMail.title}
                           </h3>
                           <p className="mt-1 text-xs text-stone-400">
-                            寄件人：<strong className="text-stone-200">{selectedMail.senderName}</strong> ({selectedMail.senderEmail})
+                            {tr('寄件人：')} <strong className="text-stone-200">{selectedMail.senderName}</strong> ({selectedMail.senderEmail})
                             {selectedMail.recipientType === 'direct' && (
-                              <> · 收件人：{selectedMail.recipientEmail}</>
+                              <> · {tr('收件人：{email}', { email: selectedMail.recipientEmail })}</>
                             )}
                           </p>
                         </div>
@@ -993,7 +1024,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                             className="min-h-[40px] flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-900/60"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            <span>刪除</span>
+                            <span>{tr('刪除')}</span>
                           </button>
                         )}
                       </div>
@@ -1005,7 +1036,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                   ) : (
                     <div className="flex h-full flex-col items-center justify-center text-center text-stone-500 space-y-2 py-12">
                       <Mail className="h-10 w-10 opacity-30" />
-                      <p className="text-xs sm:text-sm">點擊左側信件查看完整內容</p>
+                      <p className="text-xs sm:text-sm">{tr('點擊左側信件查看完整內容')}</p>
                     </div>
                   )}
                 </div>
@@ -1026,29 +1057,29 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3.5 text-xs text-emerald-200 leading-relaxed">
                   <div className="font-black text-emerald-300 flex items-center gap-1.5 mb-1">
                     <Send className="h-4 w-4" />
-                    意見將直達管理員電子郵件：{ADMIN_EMAIL}
+                    {tr('意見將直達管理員電子郵件：{email}', { email: ADMIN_EMAIL })}
                   </div>
-                  提交時會先顯示確認視窗，經您同意後透過 Gmail 寄出電子郵件給開發者，並同步保存至意見箱供官方追蹤回覆。
+                  {tr('提交時會先顯示確認視窗，經您同意後透過 Gmail 寄出電子郵件給開發者，並同步保存至意見箱供官方追蹤回覆。')}
                 </div>
 
                 {/* Device Badge */}
                 <div className="flex items-center justify-between rounded-lg border border-stone-700 bg-stone-900 px-3 py-2 text-xs">
-                  <span className="text-stone-400">自動偵測遊玩裝置：</span>
+                  <span className="text-stone-400">{tr('自動偵測遊玩裝置：')}</span>
                   <span className="flex items-center gap-1.5 font-bold text-amber-300">
                     {deviceCategory === 'tablet' ? (
                       <>
                         <Tablet className="h-4 w-4" />
-                        <span>平板觸控設備 (Tablet)</span>
+                        <span>{tr('平板觸控設備 (Tablet)')}</span>
                       </>
                     ) : deviceCategory === 'mobile' ? (
                       <>
                         <Smartphone className="h-4 w-4" />
-                        <span>手機觸控設備</span>
+                        <span>{tr('手機觸控設備')}</span>
                       </>
                     ) : (
                       <>
                         <Monitor className="h-4 w-4" />
-                        <span>電腦桌面裝置</span>
+                        <span>{tr('電腦桌面裝置')}</span>
                       </>
                     )}
                   </span>
@@ -1056,7 +1087,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
 
                 {/* Category Buttons */}
                 <div>
-                  <label className="block text-xs font-bold text-stone-300 mb-1.5">意見分類</label>
+                  <label className="block text-xs font-bold text-stone-300 mb-1.5">{tr('意見分類')}</label>
                   <div className="grid grid-cols-2 gap-2">
                     {(Object.keys(CATEGORY_LABELS) as FeedbackDoc['category'][]).map((cat) => (
                       <button
@@ -1069,7 +1100,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                             : 'border-stone-700 bg-stone-900 text-stone-300 hover:bg-stone-800'
                         }`}
                       >
-                        {CATEGORY_LABELS[cat]}
+                        {tr(CATEGORY_LABELS[cat])}
                       </button>
                     ))}
                   </div>
@@ -1078,14 +1109,14 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 {/* Subject */}
                 <div>
                   <label className="block text-xs font-bold text-stone-300 mb-1.5">
-                    意見主旨 <span className="text-stone-500">({fbSubject.length}/120)</span>
+                    {tr('意見主旨')} <span className="text-stone-500">({fbSubject.length}/120)</span>
                   </label>
                   <input
                     type="text"
                     maxLength={120}
                     value={fbSubject}
                     onChange={(e) => setFbSubject(e.target.value)}
-                    placeholder="例如：希望新增更多平板自訂按鈕位置或新生物..."
+                    placeholder={tr('例如：希望新增更多平板自訂按鈕位置或新生物...')}
                     className="min-h-[44px] w-full rounded-xl border border-stone-700 bg-stone-950 px-3.5 py-2 text-xs sm:text-sm text-white placeholder:text-stone-500 focus:border-emerald-400 focus:outline-none"
                   />
                 </div>
@@ -1093,14 +1124,14 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 {/* Body */}
                 <div className="flex-1 flex flex-col">
                   <label className="block text-xs font-bold text-stone-300 mb-1.5">
-                    詳細內容 <span className="text-stone-500">({fbMessage.length}/2000)</span>
+                    {tr('詳細內容')} <span className="text-stone-500">({fbMessage.length}/2000)</span>
                   </label>
                   <textarea
                     rows={5}
                     maxLength={2000}
                     value={fbMessage}
                     onChange={(e) => setFbMessage(e.target.value)}
-                    placeholder="請詳述您的建議、遇到的問題或期待改善的玩法體驗..."
+                    placeholder={tr('請詳述您的建議、遇到的問題或期待改善的玩法體驗...')}
                     className="w-full flex-1 rounded-xl border border-stone-700 bg-stone-950 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-stone-500 focus:border-emerald-400 focus:outline-none resize-y min-h-[120px]"
                   />
                 </div>
@@ -1112,24 +1143,24 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                     className="flex-1 min-h-[48px] flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-3 text-xs sm:text-sm font-black text-white shadow-lg transition-all active:scale-[0.99] disabled:opacity-60"
                   >
                     <Send className="h-4 w-4" />
-                    <span>送出意見至 {ADMIN_EMAIL}</span>
+                    <span>{tr('送出意見至 {email}', { email: ADMIN_EMAIL })}</span>
                   </button>
 
                   {fbSubject.trim() && fbMessage.trim() && (
                     <a
                       href={buildFeedbackMailtoUrl({
-                        senderName: fbUser?.displayName || '冒險家',
+                        senderName: fbUser?.displayName || tr('冒險家'),
                         senderEmail: fbUser?.email || '',
-                        categoryLabel: CATEGORY_LABELS[fbCategory],
+                        categoryLabel: tr(CATEGORY_LABELS[fbCategory]),
                         subject: fbSubject.trim(),
                         message: fbMessage.trim(),
                         deviceType: deviceCategory
                       })}
                       className="min-h-[48px] flex items-center justify-center gap-1.5 rounded-xl border border-stone-600 bg-stone-800 px-3.5 py-3 text-xs font-bold text-stone-200 hover:bg-stone-700"
-                      title="使用裝置預設郵件 App 寄信"
+                      title={tr('使用裝置預設郵件 App 寄信')}
                     >
                       <ExternalLink className="h-4 w-4" />
-                      <span>郵件 App</span>
+                      <span>{tr('郵件 App')}</span>
                     </a>
                   )}
                 </div>
@@ -1138,22 +1169,22 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
               {/* Right: User's Submitted Feedback History */}
               <div className="flex flex-col bg-[#1e1e1e] p-4 sm:p-6 lg:col-span-6 lg:overflow-y-auto">
                 <h3 className="text-sm font-black text-stone-200 mb-3">
-                  我送出的意見紀錄 ({myFeedbacks.length})
+                  {tr('我送出的意見紀錄 ({n})', { n: myFeedbacks.length })}
                 </h3>
                 {!fbUser ? (
                   <div className="rounded-xl border border-dashed border-stone-700 bg-stone-900/40 p-6 text-center text-xs text-stone-400 space-y-3">
-                    <p>登入 Google 帳號後，您送出的每一筆意見與管理員回覆紀錄都會顯示在這裡。</p>
+                    <p>{tr('登入 Google 帳號後，您送出的每一筆意見與管理員回覆紀錄都會顯示在這裡。')}</p>
                     <button
                       type="button"
                       onClick={handleGoogleSignIn}
                       className="min-h-[44px] rounded-lg bg-blue-600 px-4 py-2 font-bold text-white hover:bg-blue-500"
                     >
-                      立即登入 Google
+                      {tr('立即登入 Google')}
                     </button>
                   </div>
                 ) : myFeedbacks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-stone-700 bg-stone-900/40 p-8 text-center text-xs text-stone-500">
-                    尚無送出的意見，歡迎填寫左側表單回饋給我們！
+                    {tr('尚無送出的意見，歡迎填寫左側表單回饋給我們！')}
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -1164,12 +1195,12 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[11px] font-bold text-amber-300">
-                            {CATEGORY_LABELS[fb.category]}
+                            {tr(CATEGORY_LABELS[fb.category])}
                           </span>
                           <div className="flex items-center gap-1.5">
                             {fb.emailedToAdmin && (
                               <span className="rounded bg-blue-500/20 border border-blue-400/40 px-1.5 py-0.5 text-[10px] text-blue-300">
-                                已寄 Email
+                                {tr('已寄 Email')}
                               </span>
                             )}
                             <span
@@ -1182,10 +1213,10 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                               }`}
                             >
                               {fb.status === 'replied'
-                                ? '✓ 已回覆'
+                                ? tr('✓ 已回覆')
                                 : fb.status === 'read'
-                                ? '已讀取'
-                                : '審閱中'}
+                                ? tr('已讀取')
+                                : tr('審閱中')}
                             </span>
                           </div>
                         </div>
@@ -1193,7 +1224,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                         <p className="text-xs text-stone-300 whitespace-pre-wrap">{fb.message}</p>
                         {fb.adminReply && (
                           <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-2.5 text-xs text-emerald-200">
-                            <span className="font-bold text-emerald-300">管理員回覆：</span>
+                            <span className="font-bold text-emerald-300">{tr('管理員回覆：')}</span>{' '}
                             {fb.adminReply}
                           </div>
                         )}
@@ -1216,15 +1247,16 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 </div>
                 <div className="max-w-md space-y-2">
                   <h3 className="text-base font-black text-white">
-                    僅限管理員 {ADMIN_EMAIL} 使用之權限
+                    {tr('僅限管理員 {email} 使用之權限', { email: ADMIN_EMAIL })}
                   </h3>
                   <p className="text-xs text-stone-400 leading-relaxed">
-                    發送訊息到玩家信箱、群發全服公告以及讀取/回覆所有玩家意見箱的權限，受雲端資料庫安全規則嚴格保護，僅限已驗證之{' '}
-                    <strong className="text-amber-300">{ADMIN_EMAIL}</strong> 帳號存取。
+                    {tr('發送訊息到玩家信箱、群發全服公告以及讀取/回覆所有玩家意見箱的權限，受雲端資料庫安全規則嚴格保護，僅限已驗證之 ')}
+                    <strong className="text-amber-300">{ADMIN_EMAIL}</strong>
+                    {tr(' 帳號存取。')}
                   </p>
                   {fbUser && (
                     <p className="text-xs text-rose-300">
-                      目前登入帳號：{fbUser.email}（無管理員權限）
+                      {tr('目前登入帳號：{email}（無管理員權限）', { email: fbUser.email || '' })}
                     </p>
                   )}
                 </div>
@@ -1234,7 +1266,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                   onClick={handleGoogleSignIn}
                   className="min-h-[48px] rounded-xl bg-amber-500 hover:bg-amber-400 px-6 py-3 text-xs sm:text-sm font-black text-stone-950 shadow-lg"
                 >
-                  切換 / 登入 {ADMIN_EMAIL}
+                  {tr('切換 / 登入 {email}', { email: ADMIN_EMAIL })}
                 </button>
               </div>
             ) : (
@@ -1243,7 +1275,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 <div className="flex flex-col gap-3 border-b lg:border-b-0 lg:border-r border-stone-800 bg-[#181818] p-4 sm:p-5 lg:col-span-5 lg:overflow-y-auto">
                   <div className="flex items-center gap-2 text-sm font-black text-amber-300">
                     <Megaphone className="h-4 w-4" />
-                    <span>發送訊息到玩家信箱</span>
+                    <span>{tr('發送訊息到玩家信箱')}</span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1256,7 +1288,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                           : 'border-stone-700 bg-stone-900 text-stone-300'
                       }`}
                     >
-                      📢 全服玩家公告
+                      {tr('📢 全服玩家公告')}
                     </button>
                     <button
                       type="button"
@@ -1267,14 +1299,14 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                           : 'border-stone-700 bg-stone-900 text-stone-300'
                       }`}
                     >
-                      ✉️ 指定玩家 Email
+                      {tr('✉️ 指定玩家 Email')}
                     </button>
                   </div>
 
                   {adminComposeMode === 'direct' && (
                     <div>
                       <label className="block text-[11px] font-bold text-stone-400 mb-1">
-                        收件玩家 Gmail / Email
+                        {tr('收件玩家 Gmail / Email')}
                       </label>
                       <input
                         type="email"
@@ -1288,9 +1320,9 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
 
                   <div className="grid grid-cols-3 gap-2">
                     {[
-                      { id: 'system', label: '系統公告' },
-                      { id: 'direct', label: '官方通知' },
-                      { id: 'reward', label: '活動福利' }
+                      { id: 'system', label: tr('系統公告') },
+                      { id: 'direct', label: tr('官方通知') },
+                      { id: 'reward', label: tr('活動福利') }
                     ].map((t) => (
                       <button
                         key={t.id}
@@ -1312,7 +1344,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                     maxLength={120}
                     value={adminMsgTitle}
                     onChange={(e) => setAdminMsgTitle(e.target.value)}
-                    placeholder="信箱訊息標題..."
+                    placeholder={tr('信箱訊息標題...')}
                     className="min-h-[44px] w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
                   />
 
@@ -1321,7 +1353,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                     maxLength={2000}
                     value={adminMsgBody}
                     onChange={(e) => setAdminMsgBody(e.target.value)}
-                    placeholder="輸入要發送到玩家遊戲信箱的內容..."
+                    placeholder={tr('輸入要發送到玩家遊戲信箱的內容...')}
                     className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none min-h-[110px]"
                   />
 
@@ -1336,7 +1368,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                     className="min-h-[46px] flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-xs font-black text-stone-950 shadow-lg disabled:opacity-40"
                   >
                     <Send className="h-4 w-4" />
-                    <span>發送至玩家信箱</span>
+                    <span>{tr('發送至玩家信箱')}</span>
                   </button>
                 </div>
 
@@ -1344,13 +1376,13 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 <div className="flex flex-col bg-[#1e1e1e] p-4 sm:p-5 lg:col-span-7 lg:overflow-y-auto space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-black text-white">
-                      所有玩家意見箱收件匣 ({allFeedbacks.length})
+                      {tr('所有玩家意見箱收件匣 ({n})', { n: allFeedbacks.length })}
                     </h3>
                     <div className="flex gap-1.5">
                       {[
-                        { id: 'all', label: '全部' },
-                        { id: 'unread', label: `未讀 (${unreadAdminFeedbackCount})` },
-                        { id: 'replied', label: '已回覆' }
+                        { id: 'all', label: tr('全部') },
+                        { id: 'unread', label: tr('未讀 ({n})', { n: unreadAdminFeedbackCount }) },
+                        { id: 'replied', label: tr('已回覆') }
                       ].map((f) => (
                         <button
                           key={f.id}
@@ -1370,7 +1402,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
 
                   {filteredAdminFeedbacks.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-stone-700 bg-stone-900/40 p-8 text-center text-xs text-stone-500">
-                      目前沒有符合條件的玩家意見
+                      {tr('目前沒有符合條件的玩家意見')}
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -1382,7 +1414,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                                {CATEGORY_LABELS[fb.category]}
+                                {tr(CATEGORY_LABELS[fb.category])}
                               </span>
                               <span className="text-[11px] font-bold text-white">
                                 {fb.senderName}
@@ -1392,7 +1424,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                               </span>
                             </div>
                             <span className="text-[10px] text-stone-500">
-                              {formatTimestamp(fb.createdAt)}
+                              {formatTimestamp(fb.createdAt, localeCode, tr('剛剛'))}
                             </span>
                           </div>
 
@@ -1403,7 +1435,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
 
                           {fb.adminReply && (
                             <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-2.5 text-xs text-emerald-200">
-                              <strong>已回覆：</strong>
+                              <strong>{tr('已回覆：')}</strong>{' '}
                               {fb.adminReply}
                             </div>
                           )}
@@ -1416,7 +1448,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                                 className="min-h-[38px] flex items-center gap-1 rounded-lg border border-stone-600 bg-stone-800 px-3 py-1.5 text-[11px] font-bold text-stone-200 hover:bg-stone-700"
                               >
                                 <Check className="h-3.5 w-3.5 text-emerald-400" />
-                                <span>標記已讀</span>
+                                <span>{tr('標記已讀')}</span>
                               </button>
                             )}
 
@@ -1429,7 +1461,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                               className="min-h-[38px] flex items-center gap-1 rounded-lg border border-sky-500/50 bg-sky-950/60 px-3 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-800"
                             >
                               <Reply className="h-3.5 w-3.5" />
-                              <span>回覆並寄送到玩家信箱</span>
+                              <span>{tr('回覆並寄送到玩家信箱')}</span>
                             </button>
 
                             <button
@@ -1444,7 +1476,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                               className="min-h-[38px] flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-900/60 ml-auto"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
-                              <span>刪除</span>
+                              <span>{tr('刪除')}</span>
                             </button>
                           </div>
                         </div>
@@ -1464,19 +1496,20 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
           <div className="w-full max-w-md rounded-2xl border-2 border-emerald-500/60 bg-stone-900 p-5 text-stone-100 shadow-2xl space-y-4">
             <h3 className="text-base font-black text-emerald-300 flex items-center gap-2">
               <Mail className="h-5 w-5" />
-              確認寄送意見電子郵件
+              {tr('確認寄送意見電子郵件')}
             </h3>
             <p className="text-xs text-stone-300 leading-relaxed">
-              您確定要提交此意見並透過您的 Gmail 帳號寄送電子郵件給{' '}
-              <strong className="text-amber-300">{ADMIN_EMAIL}</strong> 嗎？
+              {tr('您確定要提交此意見並透過您的 Gmail 帳號寄送電子郵件給 ')}
+              <strong className="text-amber-300">{ADMIN_EMAIL}</strong>
+              {tr(' 嗎？')}
             </p>
             <div className="rounded-xl border border-stone-700 bg-stone-950 p-3 text-xs space-y-1">
               <div>
-                <span className="text-stone-400">收件人：</span>
+                <span className="text-stone-400">{tr('收件人：')}</span>{' '}
                 <span className="text-amber-300">{ADMIN_EMAIL}</span>
               </div>
               <div>
-                <span className="text-stone-400">主旨：</span>
+                <span className="text-stone-400">{tr('主旨：')}</span>{' '}
                 <span className="text-white">{pendingFeedbackConfirm.subject}</span>
               </div>
               <div className="text-stone-300 line-clamp-3 pt-1 border-t border-stone-800">
@@ -1490,7 +1523,9 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={() => handleConfirmFeedbackSend(true)}
                 className="min-h-[44px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-black text-white disabled:opacity-50"
               >
-                {isSubmittingFeedback ? '正在寄送郵件...' : `確認寄送 Gmail 至 ${ADMIN_EMAIL}`}
+                {isSubmittingFeedback
+                  ? tr('正在寄送郵件...')
+                  : tr('確認寄送 Gmail 至 {email}', { email: ADMIN_EMAIL })}
               </button>
               <button
                 type="button"
@@ -1498,7 +1533,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={() => handleConfirmFeedbackSend(false)}
                 className="min-h-[44px] w-full rounded-xl border border-stone-600 bg-stone-800 hover:bg-stone-700 px-4 py-2 text-xs font-bold text-stone-200 disabled:opacity-50"
               >
-                僅儲存至雲端意見箱（不寄 Gmail）
+                {tr('僅儲存至雲端意見箱（不寄 Gmail）')}
               </button>
               <button
                 type="button"
@@ -1506,7 +1541,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={() => setPendingFeedbackConfirm(null)}
                 className="min-h-[40px] w-full rounded-xl text-xs font-bold text-stone-400 hover:text-white"
               >
-                取消返回編輯
+                {tr('取消返回編輯')}
               </button>
             </div>
           </div>
@@ -1517,11 +1552,13 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       {pendingAdminSendConfirm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border-2 border-amber-500/60 bg-stone-900 p-5 text-stone-100 shadow-2xl space-y-4">
-            <h3 className="text-base font-black text-amber-300">確認發送玩家信箱訊息</h3>
+            <h3 className="text-base font-black text-amber-300">{tr('確認發送玩家信箱訊息')}</h3>
             <p className="text-xs text-stone-300 leading-relaxed">
-              確定以管理員 <strong className="text-amber-300">{ADMIN_EMAIL}</strong> 身分發送以下訊息至
+              {tr('確定以管理員 ')}
+              <strong className="text-amber-300">{ADMIN_EMAIL}</strong>
+              {tr(' 身分發送以下訊息至')}
               {adminComposeMode === 'broadcast'
-                ? '「全服所有玩家信箱」'
+                ? tr('「全服所有玩家信箱」')
                 : `「${adminRecipientEmail}」`}
               ？
             </p>
@@ -1535,7 +1572,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={() => setPendingAdminSendConfirm(false)}
                 className="min-h-[42px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-xs font-bold text-stone-300"
               >
-                取消
+                {tr('取消')}
               </button>
               <button
                 type="button"
@@ -1543,7 +1580,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={handleConfirmAdminSendMail}
                 className="min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-black text-stone-950"
               >
-                {isSendingAdminMail ? '發送中...' : '確認發送'}
+                {tr(isSendingAdminMail ? '發送中...' : '確認發送')}
               </button>
             </div>
           </div>
@@ -1555,17 +1592,17 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border-2 border-sky-500/60 bg-stone-900 p-5 text-stone-100 shadow-2xl space-y-3">
             <h3 className="text-base font-black text-sky-300">
-              回覆 {replyTargetFeedback.senderName} 的意見
+              {tr('回覆 {name} 的意見', { name: replyTargetFeedback.senderName })}
             </h3>
             <p className="text-[11px] text-stone-400">
-              回覆後會同步更新意見狀態，並直接發送一封回覆通知至該玩家的遊戲信箱。
+              {tr('回覆後會同步更新意見狀態，並直接發送一封回覆通知至該玩家的遊戲信箱。')}
             </p>
             <textarea
               rows={4}
               maxLength={2000}
               value={adminReplyText}
               onChange={(e) => setAdminReplyText(e.target.value)}
-              placeholder="輸入管理員回覆內容..."
+              placeholder={tr('輸入管理員回覆內容...')}
               className="w-full rounded-xl border border-stone-700 bg-stone-950 p-3 text-xs text-white focus:border-sky-400 focus:outline-none"
             />
             <div className="flex justify-end gap-2">
@@ -1574,7 +1611,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={() => setReplyTargetFeedback(null)}
                 className="min-h-[42px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-xs font-bold text-stone-300"
               >
-                取消
+                {tr('取消')}
               </button>
               <button
                 type="button"
@@ -1582,7 +1619,7 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={handleAdminReplyFeedback}
                 className="min-h-[42px] rounded-xl bg-sky-500 hover:bg-sky-400 px-4 py-2 text-xs font-black text-stone-950"
               >
-                {isSendingAdminMail ? '發送中...' : '確認回覆並寄到信箱'}
+                {tr(isSendingAdminMail ? '發送中...' : '確認回覆並寄到信箱')}
               </button>
             </div>
           </div>
@@ -1593,9 +1630,9 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
       {pendingDeleteConfirm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-2xl border-2 border-rose-500/60 bg-stone-900 p-5 text-stone-100 shadow-2xl space-y-4">
-            <h3 className="text-base font-black text-rose-300">確認永久刪除？</h3>
+            <h3 className="text-base font-black text-rose-300">{tr('確認永久刪除？')}</h3>
             <p className="text-xs text-stone-300">
-              確定要刪除「{pendingDeleteConfirm.label}」嗎？此操作無法復原。
+              {tr('確定要刪除「{label}」嗎？此操作無法復原。', { label: pendingDeleteConfirm.label })}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -1603,14 +1640,14 @@ export const MailboxModal: React.FC<MailboxModalProps> = ({
                 onClick={() => setPendingDeleteConfirm(null)}
                 className="min-h-[42px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-xs font-bold text-stone-300"
               >
-                取消
+                {tr('取消')}
               </button>
               <button
                 type="button"
                 onClick={handleExecuteDelete}
                 className="min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-black text-white"
               >
-                確認刪除
+                {tr('確認刪除')}
               </button>
             </div>
           </div>

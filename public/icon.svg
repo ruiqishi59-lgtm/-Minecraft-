@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#172314"/>
+  <!-- Grass top layer -->
+  <rect x="64" y="64" width="384" height="112" fill="#4f9b2c"/>
+  <rect x="64" y="64" width="384" height="32" fill="#6bc349"/>
+  <rect x="96" y="144" width="64" height="48" fill="#4f9b2c"/>
+  <rect x="224" y="144" width="96" height="56" fill="#4f9b2c"/>
+  <rect x="368" y="144" width="48" height="40" fill="#4f9b2c"/>
+  <!-- Dirt body -->
+  <rect x="64" y="176" width="384" height="272" fill="#6f4e37"/>
+  <rect x="96" y="208" width="64" height="48" fill="#593c28"/>
+  <rect x="336" y="240" width="80" height="48" fill="#593c28"/>
+  <rect x="144" y="336" width="96" height="64" fill="#593c28"/>
+  <rect x="288" y="352" width="64" height="48" fill="#825e44"/>
+  <!-- Block border -->
+  <rect x="64" y="64" width="384" height="384" fill="none" stroke="#111810" stroke-width="16"/>
+  <!-- Pixel R emblem badge -->
+  <rect x="176" y="196" width="160" height="160" rx="18" fill="#1f2937" stroke="#fbbf24" stroke-width="10"/>
+  <text x="256" y="308" text-anchor="middle" fill="#fef08a" font-family="monospace" font-weight="900" font-size="112">R</text>
+</svg>

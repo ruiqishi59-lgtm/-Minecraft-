@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { MobEntity, InventoryItem } from '../types';
 import { soundManager } from '../game/audio';
+import { ITEM_DEFINITIONS } from '../game/crafting';
+import { ItemIcon } from './ItemIcon';
 import { ArrowRight, Check, X, Shield, BookOpen, Hammer, Sparkles } from 'lucide-react';
+import { useTr } from '../i18nContext';
 
 interface VillagerTradeModalProps {
   villager: MobEntity | null;
@@ -18,6 +21,7 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
   playerInventory,
   onExecuteTrade
 }) => {
+  const { tr } = useTr();
   const [selectedTradeIndex, setSelectedTradeIndex] = useState(0);
   const [tradeMessage, setTradeMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
@@ -80,13 +84,18 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
     ? playerHasCount(currentTrade.inputItem) >= currentTrade.inputCount
     : false;
 
+  const getItemLabel = (id: string) => tr(ITEM_DEFINITIONS[id]?.name || itemNames[id] || id);
+
   const handleTrade = () => {
     if (!currentTrade) return;
 
     if (!canAfford) {
       soundManager.playVillagerNo();
       setTradeMessage({
-        text: `物品不足！需要 ${currentTrade.inputCount} 個 ${itemNames[currentTrade.inputItem] || currentTrade.inputItem}`,
+        text: tr('物品不足！需要 {count} 個 {name}', {
+          count: currentTrade.inputCount,
+          name: getItemLabel(currentTrade.inputItem)
+        }),
         isError: true
       });
       return;
@@ -103,12 +112,15 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
     if (success) {
       soundManager.playVillagerYes();
       setTradeMessage({
-        text: `交易成功！獲得 ${currentTrade.outputCount} 個 ${itemNames[currentTrade.outputItem] || currentTrade.outputItem}`,
+        text: tr('交易成功！獲得 {count} 個 {name}', {
+          count: currentTrade.outputCount,
+          name: getItemLabel(currentTrade.outputItem)
+        }),
         isError: false
       });
     } else {
       soundManager.playVillagerNo();
-      setTradeMessage({ text: '背包空間不足！', isError: true });
+      setTradeMessage({ text: tr('背包空間不足！'), isError: true });
     }
   };
 
@@ -123,7 +135,7 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-lg font-black">{professionInfo[profession]?.icon}</span>
             <span className="font-bold text-sm sm:text-base drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-              {professionInfo[profession]?.title || '村民交易'}
+              {tr(professionInfo[profession]?.title || '村民交易')}
             </span>
           </div>
 
@@ -143,14 +155,14 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
           {/* Villager Profession Description */}
           <div className="bg-[#8b8b8b]/30 p-2.5 rounded border border-[#a0a0a0] flex items-center justify-between text-xs">
             <span className="font-bold text-stone-800">
-              村民好感度：<span className="text-emerald-700 font-black">友好 (可無限兌換)</span>
+              {tr('村民好感度：')}<span className="text-emerald-700 font-black">{tr('友好 (可無限兌換)')}</span>
             </span>
-            <span className="text-[11px] text-stone-600">按 E 或 ESC 關閉</span>
+            <span className="text-[11px] text-stone-600">{tr('按 E 或 ESC 關閉')}</span>
           </div>
 
           {/* Trade Options List */}
           <div className="flex flex-col gap-2">
-            <div className="text-xs font-bold text-stone-700">可兌換項目清單：</div>
+            <div className="text-xs font-bold text-stone-700">{tr('可兌換項目清單：')}</div>
             <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1">
               {trades.map((trade, idx) => {
                 const isSelected = idx === selectedTradeIndex;
@@ -172,11 +184,14 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
                   >
                     {/* Input */}
                     <div className="flex items-center gap-1.5">
+                      {ITEM_DEFINITIONS[trade.inputItem] && (
+                        <ItemIcon item={ITEM_DEFINITIONS[trade.inputItem]} size="xs" />
+                      )}
                       <span className="px-2 py-0.5 rounded bg-black/10 font-black text-emerald-900">
                         {trade.inputCount}x
                       </span>
                       <span className="text-stone-900 font-bold">
-                        {itemNames[trade.inputItem] || trade.inputItem}
+                        {getItemLabel(trade.inputItem)}
                       </span>
                     </div>
 
@@ -184,11 +199,14 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
 
                     {/* Output */}
                     <div className="flex items-center gap-1.5">
+                      {ITEM_DEFINITIONS[trade.outputItem] && (
+                        <ItemIcon item={ITEM_DEFINITIONS[trade.outputItem]} size="xs" />
+                      )}
                       <span className="px-2 py-0.5 rounded bg-amber-200/80 font-black text-amber-900">
                         {trade.outputCount}x
                       </span>
                       <span className="text-emerald-800 font-black">
-                        {itemNames[trade.outputItem] || trade.outputItem}
+                        {getItemLabel(trade.outputItem)}
                       </span>
                     </div>
 
@@ -196,11 +214,11 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
                     <div className="ml-3">
                       {haveCost ? (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">
-                          可兌換
+                          {tr('可兌換')}
                         </span>
                       ) : (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-400 text-stone-800">
-                          缺少素材
+                          {tr('缺少素材')}
                         </span>
                       )}
                     </div>
@@ -214,9 +232,12 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
           {currentTrade && (
             <div className="mt-1 p-3 rounded bg-[#8b8b8b]/25 border-2 border-[#a0a0a0] flex flex-col gap-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-stone-700">當前交易內容：</span>
+                <span className="font-bold text-stone-700">{tr('當前交易內容：')}</span>
                 <span className="text-[11px] text-stone-600">
-                  背包擁有：{playerHasCount(currentTrade.inputItem)} 個 {itemNames[currentTrade.inputItem] || currentTrade.inputItem}
+                  {tr('背包擁有：{count} 個 {name}', {
+                    count: playerHasCount(currentTrade.inputItem),
+                    name: getItemLabel(currentTrade.inputItem)
+                  })}
                 </span>
               </div>
 
@@ -224,10 +245,14 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
                 {/* Cost */}
                 <div className="flex flex-col items-center">
                   <div className="w-12 h-12 rounded bg-[#8b8b8b] border-2 border-stone-600 flex items-center justify-center text-lg font-black text-white shadow-inner">
-                    {currentTrade.inputItem === 'emerald' ? '💎' : currentTrade.inputItem === 'wheat_crop' ? '🌾' : '📦'}
+                    {ITEM_DEFINITIONS[currentTrade.inputItem] ? (
+                      <ItemIcon item={ITEM_DEFINITIONS[currentTrade.inputItem]} size="md" />
+                    ) : (
+                      <span>{currentTrade.inputItem === 'emerald' ? '💎' : '📦'}</span>
+                    )}
                   </div>
                   <span className="mt-1 text-xs font-bold text-stone-800">
-                    {currentTrade.inputCount}x {itemNames[currentTrade.inputItem] || currentTrade.inputItem}
+                    {currentTrade.inputCount}x {getItemLabel(currentTrade.inputItem)}
                   </span>
                 </div>
 
@@ -236,10 +261,14 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
                 {/* Give */}
                 <div className="flex flex-col items-center">
                   <div className="w-12 h-12 rounded bg-emerald-700 border-2 border-emerald-900 flex items-center justify-center text-lg font-black text-white shadow-inner">
-                    {currentTrade.outputItem === 'emerald' ? '💎' : currentTrade.outputItem === 'bread' ? '🍞' : '⚔️'}
+                    {ITEM_DEFINITIONS[currentTrade.outputItem] ? (
+                      <ItemIcon item={ITEM_DEFINITIONS[currentTrade.outputItem]} size="md" />
+                    ) : (
+                      <span>{currentTrade.outputItem === 'emerald' ? '💎' : '⚔️'}</span>
+                    )}
                   </div>
                   <span className="mt-1 text-xs font-black text-emerald-800">
-                    {currentTrade.outputCount}x {itemNames[currentTrade.outputItem] || currentTrade.outputItem}
+                    {currentTrade.outputCount}x {getItemLabel(currentTrade.outputItem)}
                   </span>
                 </div>
               </div>
@@ -265,7 +294,7 @@ export const VillagerTradeModal: React.FC<VillagerTradeModalProps> = ({
                     : 'bg-stone-500 hover:bg-stone-600 cursor-not-allowed opacity-80'
                 }`}
               >
-                {canAfford ? '確認兌換 (Trade)' : '物品不足 (Not Enough Items)'}
+                {canAfford ? tr('確認兌換 (Trade)') : tr('物品不足 (Not Enough Items)')}
               </button>
             </div>
           )}

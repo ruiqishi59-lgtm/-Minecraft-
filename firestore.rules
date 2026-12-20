@@ -50,6 +50,20 @@ service cloud.firestore {
         email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
     }
 
+    function isValidFriendCode(code) {
+      return code is string &&
+        code.size() >= 4 &&
+        code.size() <= 24 &&
+        code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidSkinId(skinId) {
+      return skinId is string &&
+        skinId.size() >= 1 &&
+        skinId.size() <= 40 &&
+        skinId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     // ------------------------------------------------------------
     // Entity Validation Blueprints
     // ------------------------------------------------------------
@@ -106,7 +120,8 @@ service cloud.firestore {
         'token_revoked',
         'settings_updated',
         'world_cloud_save',
-        'world_cloud_delete'
+        'world_cloud_delete',
+        'chat_report'
       ] &&
       data.deviceType in ['tablet', 'mobile', 'desktop'] &&
       data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 200 &&
@@ -155,6 +170,9 @@ service cloud.firestore {
         'gameMode',
         'difficulty',
         'worldType',
+        'customWorldId',
+        'enabledMods',
+        'texturePackId',
         'seed',
         'timeOfDay',
         'weather',
@@ -171,6 +189,24 @@ service cloud.firestore {
       data.gameMode in ['survival', 'creative'] &&
       data.difficulty in ['peaceful', 'easy', 'normal', 'hard'] &&
       data.worldType in ['default', 'flat', 'mountains', 'heaven', 'fusion'] &&
+      (!('customWorldId' in data) || data.customWorldId == null || (data.customWorldId is string && data.customWorldId.size() >= 2 && data.customWorldId.size() <= 48 && data.customWorldId.matches('^[a-zA-Z0-9_\\-]+$'))) &&
+      (!('enabledMods' in data) || (
+        data.enabledMods is list &&
+        data.enabledMods.size() <= 2 &&
+        (data.enabledMods.size() == 0 || (
+          data.enabledMods[0] is string &&
+          data.enabledMods[0].size() >= 2 &&
+          data.enabledMods[0].size() <= 48 &&
+          data.enabledMods[0].matches('^[a-zA-Z0-9_\\-]+$')
+        )) &&
+        (data.enabledMods.size() < 2 || (
+          data.enabledMods[1] is string &&
+          data.enabledMods[1].size() >= 2 &&
+          data.enabledMods[1].size() <= 48 &&
+          data.enabledMods[1].matches('^[a-zA-Z0-9_\\-]+$')
+        ))
+      )) &&
+      (!('texturePackId' in data) || data.texturePackId == null || (data.texturePackId is string && data.texturePackId.size() >= 1 && data.texturePackId.size() <= 48 && data.texturePackId.matches('^[a-zA-Z0-9_\\-]+$'))) &&
       data.seed is int &&
       data.timeOfDay is number && data.timeOfDay >= 0 && data.timeOfDay <= 1 &&
       data.weather in ['clear', 'rain', 'thunder'] &&
@@ -263,6 +299,226 @@ service cloud.firestore {
       data.type in ['system', 'reply', 'direct', 'reward'] &&
       isValidOptionalId(data.relatedFeedbackId) &&
       data.isRead is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'friendCode',
+        'skinId',
+        'isOnline',
+        'activeRoomId',
+        'activeRoomCode',
+        'activeWorldName',
+        'activeWorldType',
+        'activeGameMode',
+        'activeSeed',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'friendCode',
+        'skinId',
+        'isOnline',
+        'activeRoomId',
+        'activeRoomCode',
+        'activeWorldName',
+        'activeWorldType',
+        'activeGameMode',
+        'activeSeed',
+        'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+      isValidFriendCode(data.friendCode) &&
+      isValidSkinId(data.skinId) &&
+      data.isOnline is bool &&
+      data.activeRoomId is string && data.activeRoomId.size() <= 80 && data.activeRoomId.matches('^[a-zA-Z0-9_\\-]*$') &&
+      data.activeRoomCode is string && data.activeRoomCode.size() <= 32 && data.activeRoomCode.matches('^[a-zA-Z0-9_\\-]*$') &&
+      data.activeWorldName is string && data.activeWorldName.size() <= 64 &&
+      data.activeWorldType in ['none', 'default', 'flat', 'mountains', 'heaven', 'fusion'] &&
+      data.activeGameMode in ['none', 'survival', 'creative'] &&
+      data.activeSeed is int &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAccountLookup(data) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'friendCode',
+        'skinId',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'friendCode',
+        'skinId',
+        'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 64 &&
+      isValidFriendCode(data.friendCode) &&
+      isValidSkinId(data.skinId) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data) {
+      return data.keys().hasAll([
+        'id',
+        'userA',
+        'userB',
+        'requesterUid',
+        'recipientUid',
+        'requesterName',
+        'recipientName',
+        'requesterSkinId',
+        'recipientSkinId',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userA',
+        'userB',
+        'requesterUid',
+        'recipientUid',
+        'requesterName',
+        'recipientName',
+        'requesterSkinId',
+        'recipientSkinId',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userA) &&
+      isValidId(data.userB) &&
+      isValidId(data.requesterUid) &&
+      isValidId(data.recipientUid) &&
+      data.userA != data.userB &&
+      data.requesterUid != data.recipientUid &&
+      ((data.userA == data.requesterUid && data.userB == data.recipientUid) ||
+       (data.userA == data.recipientUid && data.userB == data.requesterUid)) &&
+      data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 64 &&
+      data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 64 &&
+      isValidSkinId(data.requesterSkinId) &&
+      isValidSkinId(data.recipientSkinId) &&
+      data.status in ['pending', 'accepted'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWorldInvite(data) {
+      return data.keys().hasAll([
+        'id',
+        'friendshipId',
+        'fromUid',
+        'fromName',
+        'fromSkinId',
+        'toUid',
+        'toName',
+        'roomId',
+        'roomCode',
+        'worldName',
+        'worldType',
+        'gameMode',
+        'seed',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'friendshipId',
+        'fromUid',
+        'fromName',
+        'fromSkinId',
+        'toUid',
+        'toName',
+        'roomId',
+        'roomCode',
+        'worldName',
+        'worldType',
+        'gameMode',
+        'seed',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.friendshipId) &&
+      isValidId(data.fromUid) &&
+      isValidId(data.toUid) &&
+      data.fromUid != data.toUid &&
+      data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 64 &&
+      isValidSkinId(data.fromSkinId) &&
+      data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 64 &&
+      data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 80 && data.roomId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.roomCode is string && data.roomCode.size() <= 32 && data.roomCode.matches('^[a-zA-Z0-9_\\-]*$') &&
+      data.worldName is string && data.worldName.size() >= 1 && data.worldName.size() <= 64 &&
+      data.worldType in ['default', 'flat', 'mountains', 'heaven', 'fusion'] &&
+      data.gameMode in ['survival', 'creative'] &&
+      data.seed is int &&
+      data.status in ['pending', 'accepted', 'declined', 'expired'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidChatReport(data) {
+      return data.keys().hasAll([
+        'id',
+        'reporterUid',
+        'reporterName',
+        'reportedPlayerId',
+        'reportedUid',
+        'reportedName',
+        'roomId',
+        'mode',
+        'reason',
+        'messageSnippet',
+        'details',
+        'status',
+        'adminNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'reporterUid',
+        'reporterName',
+        'reportedPlayerId',
+        'reportedUid',
+        'reportedName',
+        'roomId',
+        'mode',
+        'reason',
+        'messageSnippet',
+        'details',
+        'status',
+        'adminNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.reporterUid) &&
+      data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 64 &&
+      isValidOptionalId(data.reportedPlayerId) &&
+      isValidOptionalId(data.reportedUid) &&
+      data.reportedName is string && data.reportedName.size() >= 1 && data.reportedName.size() <= 64 &&
+      data.roomId is string && data.roomId.size() <= 80 && data.roomId.matches('^[a-zA-Z0-9_\\-]*$') &&
+      data.mode in ['multiplayer', 'singleplayer'] &&
+      data.reason in ['profanity', 'harassment', 'spam', 'other'] &&
+      data.messageSnippet is string && data.messageSnippet.size() >= 1 && data.messageSnippet.size() <= 200 &&
+      data.details is string && data.details.size() <= 300 &&
+      data.status in ['open', 'reviewed', 'resolved', 'dismissed'] &&
+      data.adminNote is string && data.adminNote.size() <= 300 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -366,6 +622,9 @@ service cloud.firestore {
             'gameMode',
             'difficulty',
             'worldType',
+            'customWorldId',
+            'enabledMods',
+            'texturePackId',
             'timeOfDay',
             'weather',
             'player',
@@ -472,6 +731,216 @@ service cloud.firestore {
           existing().recipientType == 'direct' &&
           (existing().recipientUid == request.auth.uid || existing().recipientEmail.lower() == request.auth.token.email.lower()))
       );
+    }
+
+    // ------------------------------------------------------------
+    // Collection: /player_profiles/{userId} (Non-PII Social Presence, Zero Enumeration)
+    // ------------------------------------------------------------
+    match /player_profiles/{userId} {
+      allow get: if isVerified() && isValidId(userId);
+
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().friendCode == existing().friendCode &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'skinId',
+          'isOnline',
+          'activeRoomId',
+          'activeRoomCode',
+          'activeWorldName',
+          'activeWorldType',
+          'activeGameMode',
+          'activeSeed',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------
+    // Collection: /account_lookup/{lookupKey} (Exact Key Lookup, Zero Enumeration)
+    // ------------------------------------------------------------
+    match /account_lookup/{lookupKey} {
+      allow get: if isVerified() && isValidId(lookupKey);
+
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(lookupKey) &&
+        isValidAccountLookup(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(lookupKey) &&
+        isValidAccountLookup(incoming()) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'friendCode',
+          'skinId',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isValidId(lookupKey) &&
+        existing().uid == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------
+    // Collection: /friendships/{friendshipId} (Two-Party Friend Requests & Friends)
+    // ------------------------------------------------------------
+    match /friendships/{friendshipId} {
+      allow get: if isVerified() &&
+        isValidId(friendshipId) &&
+        (existing().userA == request.auth.uid || existing().userB == request.auth.uid);
+
+      allow list: if isVerified() &&
+        (resource.data.userA == request.auth.uid || resource.data.userB == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(friendshipId) &&
+        isValidFriendship(incoming()) &&
+        incoming().id == friendshipId &&
+        incoming().id == (incoming().userA + '__' + incoming().userB) &&
+        incoming().userA < incoming().userB &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/player_profiles/$(incoming().requesterUid)) &&
+        exists(/databases/$(database)/documents/player_profiles/$(incoming().recipientUid));
+
+      allow update: if isVerified() &&
+        isValidId(friendshipId) &&
+        isValidFriendship(incoming()) &&
+        existing().status == 'pending' &&
+        existing().recipientUid == request.auth.uid &&
+        incoming().status == 'accepted' &&
+        incoming().id == existing().id &&
+        incoming().userA == existing().userA &&
+        incoming().userB == existing().userB &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'recipientName',
+          'recipientSkinId',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isValidId(friendshipId) &&
+        (existing().userA == request.auth.uid || existing().userB == request.auth.uid);
+    }
+
+    // ------------------------------------------------------------
+    // Collection: /world_invites/{inviteId} (Friend-Only World Invitations)
+    // ------------------------------------------------------------
+    match /world_invites/{inviteId} {
+      allow get: if isVerified() &&
+        isValidId(inviteId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isVerified() &&
+        (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(inviteId) &&
+        isValidWorldInvite(incoming()) &&
+        incoming().id == inviteId &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/friendships/$(incoming().friendshipId)) &&
+        get(/databases/$(database)/documents/friendships/$(incoming().friendshipId)).data.status == 'accepted' &&
+        ((get(/databases/$(database)/documents/friendships/$(incoming().friendshipId)).data.userA == incoming().fromUid &&
+          get(/databases/$(database)/documents/friendships/$(incoming().friendshipId)).data.userB == incoming().toUid) ||
+         (get(/databases/$(database)/documents/friendships/$(incoming().friendshipId)).data.userA == incoming().toUid &&
+          get(/databases/$(database)/documents/friendships/$(incoming().friendshipId)).data.userB == incoming().fromUid));
+
+      allow update: if isVerified() &&
+        isValidId(inviteId) &&
+        isValidWorldInvite(incoming()) &&
+        existing().status == 'pending' &&
+        incoming().id == existing().id &&
+        incoming().friendshipId == existing().friendshipId &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().roomId == existing().roomId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        ((existing().toUid == request.auth.uid && incoming().status in ['accepted', 'declined']) ||
+         (existing().fromUid == request.auth.uid && incoming().status == 'expired'));
+
+      allow delete: if isVerified() &&
+        isValidId(inviteId) &&
+        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // ------------------------------------------------------------
+    // Collection: /chat_reports/{reportId} (Chat Moderation Reports)
+    // ------------------------------------------------------------
+    match /chat_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() ||
+        (isVerified() && existing().reporterUid == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (
+        isVerified() && resource.data.reporterUid == request.auth.uid
+      );
+
+      allow create: if isVerified() &&
+        isValidId(reportId) &&
+        isValidChatReport(incoming()) &&
+        incoming().id == reportId &&
+        incoming().reporterUid == request.auth.uid &&
+        (incoming().mode == 'singleplayer' || incoming().reportedUid != request.auth.uid) &&
+        incoming().status == 'open' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(reportId) &&
+        isValidChatReport(incoming()) &&
+        existing().status in ['open', 'reviewed'] &&
+        incoming().id == existing().id &&
+        incoming().reporterUid == existing().reporterUid &&
+        incoming().reportedPlayerId == existing().reportedPlayerId &&
+        incoming().reportedUid == existing().reportedUid &&
+        incoming().reportedName == existing().reportedName &&
+        incoming().roomId == existing().roomId &&
+        incoming().mode == existing().mode &&
+        incoming().reason == existing().reason &&
+        incoming().messageSnippet == existing().messageSnippet &&
+        incoming().details == existing().details &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
     }
   }
 }

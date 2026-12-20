@@ -21,8 +21,12 @@ import {
   Check,
   AlertCircle,
   Sparkles,
-  Backpack
+  Backpack,
+  BookOpen
 } from 'lucide-react';
+import { ItemIcon } from './ItemIcon';
+import { useTr } from '../i18nContext';
+import { isModEnabled } from '../game/mods';
 
 interface CraftingModalProps {
   isOpen: boolean;
@@ -31,12 +35,15 @@ interface CraftingModalProps {
   onUpdateInventory: (newInv: (InventoryItem | null)[]) => void;
   openedViaTable?: boolean;
   onSwitchToInventory?: () => void;
+  onOpenRecipeGuide?: (initialItemId?: string) => void;
+  onItemCrafted?: (itemId: string, count: number) => void;
   gameMode: 'survival' | 'creative';
+  educationMode?: boolean;
 }
 
 const CATEGORY_TABS = [
   { id: 'all', label: '全部配方' },
-  { id: 'tools', label: '⚔️ 工具與武器' },
+  { id: 'tools', label: '⚔️ 工具與盔甲' },
   { id: 'decor', label: '🏛️ 裝飾方塊' },
   { id: 'blocks', label: '🧱 建築方塊' },
   { id: 'materials', label: '🪵 基礎材料' },
@@ -50,8 +57,12 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
   onUpdateInventory,
   openedViaTable = false,
   onSwitchToInventory,
-  gameMode
+  onOpenRecipeGuide,
+  onItemCrafted,
+  gameMode,
+  educationMode = false
 }) => {
+  const { tr } = useTr();
   const [grid, setGrid] = useState<(InventoryItem | null)[]>(() => new Array(9).fill(null));
   const [selectedSlotIdx, setSelectedSlotIdx] = useState<number | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -59,6 +70,13 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
   const [onlyCraftable, setOnlyCraftable] = useState<boolean>(false);
   const [previewRecipe, setPreviewRecipe] = useState<Recipe | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [modRevision, setModRevision] = useState<number>(0);
+
+  useEffect(() => {
+    const bump = () => setModRevision((n) => n + 1);
+    window.addEventListener('mods_updated', bump);
+    return () => window.removeEventListener('mods_updated', bump);
+  }, []);
 
   // Combined view of player's resources (backpack + items temporarily placed on the 3x3 crafting grid)
   const combinedInventory = useMemo(() => {
@@ -66,7 +84,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
   }, [inventory, grid]);
 
   // Matched recipe from current 3x3 grid items
-  const matchedRecipe = useMemo(() => matchCraftingGrid(grid), [grid]);
+  const matchedRecipe = useMemo(() => matchCraftingGrid(grid), [grid, modRevision]);
 
   // Ghost pattern preview when user clicks a recipe they can't completely fill or wants to inspect
   const ghostTemplate = useMemo(() => {
@@ -195,7 +213,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
     if (existingGridItem) {
       const added = addItemToInventoryArray(inventory, existingGridItem.id, 1);
       if (!added.success) {
-        setFeedbackMsg('背包已滿，無法退回物品');
+        setFeedbackMsg(tr('背包已滿，無法退回物品'));
         return;
       }
       const nextGrid = grid.map((s) => (s ? { ...s } : null));
@@ -216,7 +234,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
     if (!existingGridItem) return;
     const added = addItemToInventoryArray(inventory, existingGridItem.id, existingGridItem.count);
     if (!added.success) {
-      setFeedbackMsg('背包已滿，無法退回整組物品');
+      setFeedbackMsg(tr('背包已滿，無法退回整組物品'));
       return;
     }
     const nextGrid = grid.map((s) => (s ? { ...s } : null));
@@ -261,7 +279,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
     const totalYield = matchedRecipe.result.count * iterations;
     const addedResult = addItemToInventoryArray(inventory, matchedRecipe.result.id, totalYield);
     if (!addedResult.success) {
-      setFeedbackMsg('背包空間不足，請先整理背包空位');
+      setFeedbackMsg(tr('背包空間不足，請先整理背包空位'));
       return;
     }
 
@@ -292,8 +310,14 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
 
     setGrid(nextGrid);
     onUpdateInventory(addedResult.inventory);
+    onItemCrafted?.(matchedRecipe.result.id, totalYield);
     soundManager.playCraftSuccess();
-    setFeedbackMsg(`成功合成 ${matchedRecipe.name.replace(/\s*\(x\d+\)/, '')} x${totalYield}`);
+    setFeedbackMsg(
+      tr('成功合成 {name} x{count}', {
+        name: tr(matchedRecipe.name).replace(/\s*\(x\d+\)/, ''),
+        count: totalYield
+      })
+    );
   };
 
   // Auto-fill the 3x3 crafting grid with a recipe from the Recipe Book
@@ -371,55 +395,44 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
     const nextInv = craftRecipe(recipe, workingInv);
     setGrid(new Array(9).fill(null));
     onUpdateInventory(nextInv);
+    onItemCrafted?.(recipe.result.id, recipe.result.count);
     setPreviewRecipe(recipe);
     soundManager.playCraftSuccess();
-    setFeedbackMsg(`快速合成 ${recipe.name}`);
+    setFeedbackMsg(tr('快速合成 {name}', { name: tr(recipe.name) }));
   };
 
   // Filtered recipe list
   const filteredRecipes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return RECIPES.filter((r) => {
+      if (!educationMode && (r.result.id === 'chalkboard_black' || r.result.id === 'whiteboard_white')) {
+        return false;
+      }
+      if (r.requiredMod && !isModEnabled(r.requiredMod)) {
+        return false;
+      }
       if (selectedCategory !== 'all' && r.category !== selectedCategory) return false;
       if (onlyCraftable && !canCraft(r, combinedInventory)) return false;
       if (q) {
-        const matchName = r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q);
-        const matchIng = r.ingredients.some((ing) =>
-          (ITEM_DEFINITIONS[ing.id]?.name || ing.id).toLowerCase().includes(q)
-        );
+        const matchName =
+          r.name.toLowerCase().includes(q) ||
+          tr(r.name).toLowerCase().includes(q) ||
+          r.description.toLowerCase().includes(q) ||
+          tr(r.description).toLowerCase().includes(q);
+        const matchIng = r.ingredients.some((ing) => {
+          const rawName = ITEM_DEFINITIONS[ing.id]?.name || ing.id;
+          return rawName.toLowerCase().includes(q) || tr(rawName).toLowerCase().includes(q);
+        });
         if (!matchName && !matchIng) return false;
       }
       return true;
     });
-  }, [selectedCategory, onlyCraftable, searchQuery, combinedInventory]);
+  }, [selectedCategory, onlyCraftable, searchQuery, combinedInventory, educationMode, tr, modRevision]);
 
   if (!isOpen) return null;
 
   const renderItemBadge = (item: Omit<InventoryItem, 'count'> & { count?: number }, size: 'sm' | 'md' | 'lg' = 'md') => {
-    const sizeClasses =
-      size === 'lg'
-        ? 'h-9 w-8 text-lg'
-        : size === 'sm'
-        ? 'h-5 w-4 text-[11px]'
-        : 'h-7 w-6 text-sm';
-    const symbolClass = size === 'lg' ? 'text-2xl' : size === 'sm' ? 'text-base' : 'text-xl';
-
-    if (item.type === 'spawn_egg') {
-      return (
-        <div
-          className={`flex items-center justify-center rounded-full border border-black/60 shadow-inner ${sizeClasses}`}
-          style={{
-            background: `radial-gradient(circle at 35% 30%, ${item.eggSecondaryColor || '#ffffff'} 0%, ${item.iconColor} 65%)`
-          }}
-        >
-          <span className="select-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.85)]">
-            {item.iconSymbol || '🥚'}
-          </span>
-        </div>
-      );
-    }
-
-    return <span className={`select-none ${symbolClass}`}>{item.iconSymbol || '📦'}</span>;
+    return <ItemIcon item={item} size={size} />;
   };
 
   // Rearrange 36 inventory slots in classic Minecraft order: main 27 (9..35) on top, hotbar 9 (0..8) on bottom!
@@ -443,15 +456,29 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black tracking-wide text-amber-300">
-                高級合成工作台
+                {tr('高級合成工作台')}
               </h2>
               <p className="text-[11px] text-stone-400">
-                {openedViaTable ? '3×3 工坊工作台' : '3×3 隨身進階合成台'} · 點擊配方自動填入，或手動擺放材料
+                {tr('3×3 工坊工作台 · 點擊配方自動填入，或手動擺放材料')}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {onOpenRecipeGuide && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundManager.playButtonClick();
+                  onOpenRecipeGuide(matchedRecipe?.result.id || previewRecipe?.result.id);
+                }}
+                className="flex items-center gap-1.5 border border-emerald-500/60 bg-emerald-950/60 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-800/70 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-emerald-300" />
+                <span>{tr('合成表指南')}</span>
+              </button>
+            )}
+
             {onSwitchToInventory && (
               <button
                 onClick={() => {
@@ -466,13 +493,13 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                 className="flex items-center gap-1.5 border border-stone-600 bg-stone-800 px-3 py-1.5 text-xs font-bold text-stone-200 hover:bg-stone-700 hover:text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <Backpack className="h-3.5 w-3.5 text-amber-400" />
-                <span>{gameMode === 'creative' ? '切換創造物品庫 [E]' : '切換背包面板 [E]'}</span>
+                <span>{gameMode === 'creative' ? tr('切換創造物品庫 [E]') : tr('切換背包面板 [E]')}</span>
               </button>
             )}
 
             <button
               onClick={handleSafeClose}
-              aria-label="關閉合成介面"
+              aria-label={tr('關閉合成介面')}
               className="border border-stone-600 bg-stone-800 p-1.5 text-stone-300 hover:bg-rose-700 hover:border-rose-500 hover:text-white transition-colors"
             >
               <X className="h-5 w-5" />
@@ -492,7 +519,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜尋工具、裝飾方塊或材料..."
+                  placeholder={tr('搜尋工具、裝飾方塊或材料...')}
                   className="w-full border border-stone-600 bg-stone-950 py-1.5 pr-3 pl-8 text-xs text-stone-100 placeholder:text-stone-500 focus:border-amber-400 focus:outline-none"
                 />
               </div>
@@ -505,7 +532,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                 }`}
               >
                 <Check className="h-3.5 w-3.5" />
-                <span>只顯示可合成</span>
+                <span>{tr('只顯示可合成')}</span>
               </button>
             </div>
 
@@ -521,7 +548,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                       : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700 hover:text-white'
                   }`}
                 >
-                  {tab.label}
+                  {tr(tab.label)}
                 </button>
               ))}
             </div>
@@ -531,13 +558,13 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
               {filteredRecipes.length === 0 ? (
                 <div className="flex h-40 flex-col items-center justify-center border border-dashed border-stone-700 bg-stone-900/40 p-4 text-center text-xs text-stone-400">
                   <AlertCircle className="mb-2 h-6 w-6 text-stone-500" />
-                  <p>找不到符合條件的合成配方</p>
+                  <p>{tr('找不到符合條件的合成配方')}</p>
                   {onlyCraftable && (
                     <button
                       onClick={() => setOnlyCraftable(false)}
                       className="mt-2 border border-stone-600 bg-stone-800 px-3 py-1 text-amber-300 hover:bg-stone-700"
                     >
-                      顯示全部配方
+                      {tr('顯示全部配方')}
                     </button>
                   )}
                 </div>
@@ -568,11 +595,11 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="truncate text-xs sm:text-sm font-bold text-stone-100">
-                              {recipe.name}
+                              {tr(recipe.name)}
                             </span>
                             {craftable && (
                               <span className="text-[10px] font-bold text-emerald-400 tabular-nums shrink-0">
-                                ✓ 可做 {maxCraftable} 次
+                                {tr('✓ 可做 {n} 次', { n: maxCraftable })}
                               </span>
                             )}
                           </div>
@@ -591,7 +618,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                                       : 'border-rose-800/70 bg-rose-950/40 text-rose-300'
                                   }`}
                                 >
-                                  {ingDef?.name || ing.id} {have}/{ing.count}
+                                  {tr(ingDef?.name || ing.id)} {have}/{ing.count}
                                 </span>
                               );
                             })}
@@ -602,7 +629,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                       <button
                         onClick={(e) => handleQuickCraftRecipe(e, recipe)}
                         disabled={!craftable}
-                        title={craftable ? '立即消耗資源快速合成' : '資源不足，點擊卡片可查看 3×3 擺法'}
+                        title={craftable ? tr('立即消耗資源快速合成') : tr('資源不足，點擊卡片可查看 3×3 擺法')}
                         className={`ml-2 flex shrink-0 items-center gap-1 border px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                           craftable
                             ? 'border-amber-400 bg-amber-500 text-stone-950 hover:bg-amber-400 active:scale-95'
@@ -610,7 +637,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                         }`}
                       >
                         <Hammer className="h-3.5 w-3.5" />
-                        <span>合成</span>
+                        <span>{tr('合成')}</span>
                       </button>
                     </div>
                   );
@@ -638,9 +665,9 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
             <div className="mb-4 border-2 border-stone-600 bg-[#323232] p-3 sm:p-4 shadow-inner">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-amber-300">
-                  3×3 合成格 · {selectedSlotIdx !== null && inventory[selectedSlotIdx]
-                    ? `已拿起：${inventory[selectedSlotIdx]!.name}（點擊空格放置 1 個）`
-                    : '點擊下方背包物品選取材料，或點擊左側配方自動填入'}
+                  3×3 {tr('合成')} · {selectedSlotIdx !== null && inventory[selectedSlotIdx]
+                    ? tr('已拿起：{name}（點擊空格放置 1 個）', { name: tr(inventory[selectedSlotIdx]!.name) })
+                    : tr('點擊下方背包物品選取材料，或點擊左側配方自動填入')}
                 </span>
                 <button
                   onClick={handleClearGrid}
@@ -648,7 +675,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                   className="flex items-center gap-1 border border-stone-500 bg-stone-700 px-2.5 py-1 text-[11px] font-bold text-stone-200 hover:bg-stone-600 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  <span>退回全部材料</span>
+                  <span>{tr('退回全部材料')}</span>
                 </button>
               </div>
 
@@ -666,10 +693,10 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                         onContextMenu={(e) => handleGridSlotRightClick(e, idx)}
                         title={
                           slot
-                            ? `${slot.name} x${slot.count}（左鍵退回 1 個，右鍵退回整組）`
+                            ? tr('{name} x{count}（左鍵退回 1 個，右鍵退回整組）', { name: tr(slot.name), count: slot.count })
                             : ghostDef
-                            ? `配方提示：此格需放置「${ghostDef.name}」`
-                            : '空合成格（左鍵放入 1 個選取材料）'
+                            ? tr('配方提示：此格需放置「{name}」', { name: tr(ghostDef.name) })
+                            : tr('空合成格（左鍵放入 1 個選取材料）')
                         }
                         className={`relative flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center border-2 transition-colors ${
                           slot
@@ -701,7 +728,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                 {/* Arrow */}
                 <div className="flex flex-col items-center gap-1 text-stone-300">
                   <ArrowRight className="h-7 w-7 rotate-90 sm:rotate-0 text-amber-400" />
-                  <span className="text-[10px] text-stone-400">產出</span>
+                  <span className="text-[10px] text-stone-400">{tr('產出')}</span>
                 </div>
 
                 {/* Output Result Slot & Craft Controls */}
@@ -715,7 +742,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                         ? 'border-amber-400 bg-amber-950/50 hover:bg-amber-900/60 active:scale-95 shadow-[0_0_20px_rgba(251,191,36,0.25)] cursor-pointer'
                         : 'border-stone-700 bg-[#1e1e1e] cursor-default'
                     }`}
-                    title={matchedRecipe ? `點擊合成 ${matchedRecipe.name}` : '尚未匹配完整配方'}
+                    title={matchedRecipe ? tr('點擊合成 {name}', { name: tr(matchedRecipe.name) }) : tr('尚未匹配完整配方')}
                   >
                     {matchedRecipe && activeResultDef ? (
                       <>
@@ -729,41 +756,41 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                         {renderItemBadge(activeResultDef, 'lg')}
                       </div>
                     ) : (
-                      <span className="text-xs text-stone-600">空</span>
+                      <span className="text-xs text-stone-600">{tr('空')}</span>
                     )}
                   </button>
 
                   {matchedRecipe ? (
                     <div className="text-center">
-                      <p className="text-xs font-black text-amber-300">{matchedRecipe.name}</p>
+                      <p className="text-xs font-black text-amber-300">{tr(matchedRecipe.name)}</p>
                       <p className="mt-0.5 text-[10px] text-stone-300 max-w-[210px] leading-snug">
-                        {matchedRecipe.description}
+                        {tr(matchedRecipe.description)}
                       </p>
                       <div className="mt-2 flex items-center justify-center gap-2">
                         <button
                           onClick={() => handleCraftFromGrid(false)}
                           className="border border-amber-400 bg-amber-500 px-3 py-1.5 text-xs font-black text-stone-950 hover:bg-amber-400 active:scale-95 whitespace-nowrap"
                         >
-                          合成 1 次
+                          {tr('合成 1 次')}
                         </button>
                         <button
                           onClick={() => handleCraftFromGrid(true)}
                           className="border border-emerald-400 bg-emerald-600 px-3 py-1.5 text-xs font-black text-white hover:bg-emerald-500 active:scale-95 whitespace-nowrap"
                         >
-                          全部合成
+                          {tr('全部合成')}
                         </button>
                       </div>
                     </div>
                   ) : previewRecipe ? (
                     <div className="text-center">
-                      <p className="text-xs font-bold text-stone-300">{previewRecipe.name}</p>
+                      <p className="text-xs font-bold text-stone-300">{tr(previewRecipe.name)}</p>
                       <p className="mt-0.5 text-[10px] text-rose-300">
-                        材料尚未齊全（虛影顯示擺放位置）
+                        {tr('材料尚未齊全（虛影顯示擺放位置）')}
                       </p>
                     </div>
                   ) : (
                     <p className="text-[11px] text-stone-400 text-center">
-                      在 3×3 格放置材料或點擊配方
+                      {tr('在 3×3 格放置材料或點擊配方')}
                     </p>
                   )}
                 </div>
@@ -774,10 +801,10 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
             <div className="border-2 border-stone-700 bg-[#1b1b1b] p-3">
               <div className="mb-2 flex items-center justify-between text-xs">
                 <span className="font-bold text-stone-200">
-                  隨身背包庫存 (36 格)
+                  {tr('隨身背包庫存 (36 格)')}
                 </span>
                 <span className="text-[11px] text-stone-400">
-                  點擊物品格拿取 · 下方金色框為 1~9 快捷欄
+                  {tr('點擊物品格拿取 · 下方金色框為 1~9 快捷欄')}
                 </span>
               </div>
 
@@ -790,7 +817,7 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                       key={actualIdx}
                       type="button"
                       onClick={() => handleSelectBackpackSlot(actualIdx)}
-                      title={item ? `${item.name} x${item.count}` : '空格'}
+                      title={item ? `${tr(item.name)} x${item.count}` : tr('空格')}
                       className={`relative flex aspect-square items-center justify-center border transition-colors ${
                         isSelected
                           ? 'border-2 border-amber-300 bg-amber-900/50'
@@ -823,7 +850,11 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                       key={actualIdx}
                       type="button"
                       onClick={() => handleSelectBackpackSlot(actualIdx)}
-                      title={item ? `快捷欄 ${actualIdx + 1}: ${item.name} x${item.count}` : `快捷欄 ${actualIdx + 1}`}
+                      title={
+                        item
+                          ? tr('快捷欄 {n}: {name} x{count}', { n: actualIdx + 1, name: tr(item.name), count: item.count })
+                          : tr('快捷欄 {n}', { n: actualIdx + 1 })
+                      }
                       className={`relative flex aspect-square items-center justify-center border transition-colors ${
                         isSelected
                           ? 'border-2 border-amber-300 bg-amber-900/60'

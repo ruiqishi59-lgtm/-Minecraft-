@@ -303,12 +303,20 @@ export const getUnlockedSkins = (): string[] => {
   const unlocked = new Set<string>([
     'steve',
     'alex',
+    'miku',
+    'floral_maiden',
     'diamond_knight',
     'ender_hoodie',
     'creeper_camo',
     'aether_angel',
     'cyber_steve',
-    'zombie_costume'
+    'zombie_costume',
+    'edu_chemistry',
+    'edu_coding',
+    'edu_math',
+    'edu_biology',
+    'edu_astronomy',
+    'edu_history'
   ]);
   const items = inMemoryAuthProfile?.unlockedItems || getLocalUnlockedItems();
   items.forEach((it) => {

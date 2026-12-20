@@ -73,7 +73,8 @@
             "token_revoked",
             "settings_updated",
             "world_cloud_save",
-            "world_cloud_delete"
+            "world_cloud_delete",
+            "chat_report"
           ],
           "maxLength": 32,
           "description": "Type of security event."
@@ -148,6 +149,24 @@
           "enum": ["default", "flat", "mountains", "heaven", "fusion"],
           "maxLength": 20,
           "description": "World generator type."
+        },
+        "customWorldId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional bespoke Marketplace custom world identifier (or null for procedural worlds)."
+        },
+        "enabledMods": {
+          "type": "array",
+          "description": "Bounded list of enabled gameplay mod IDs active for this world (max 2)."
+        },
+        "texturePackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Selected visual texture pack identifier for this world (defaults to classic)."
         },
         "seed": {
           "type": "integer",
@@ -375,6 +394,464 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Non-PII social profile and online/world presence for verified Google/MOE account holders.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Player display name shown to friends."
+        },
+        "friendCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Shareable non-PII friend code."
+        },
+        "skinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Active character skin identifier."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Whether the player is currently active in game."
+        },
+        "activeRoomId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Active joinable multiplayer room ID, or empty if not in a multiplayer session."
+        },
+        "activeRoomCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Optional room invite code for the active room."
+        },
+        "activeWorldName": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Name of the world the player is currently playing in."
+        },
+        "activeWorldType": {
+          "type": "string",
+          "enum": ["none", "default", "flat", "mountains", "heaven", "fusion"],
+          "maxLength": 20,
+          "description": "World generator type of the active session."
+        },
+        "activeGameMode": {
+          "type": "string",
+          "enum": ["none", "survival", "creative"],
+          "maxLength": 20,
+          "description": "Game mode of the active session."
+        },
+        "activeSeed": {
+          "type": "integer",
+          "description": "Seed of the active world."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when presence/profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "friendCode",
+        "skinId",
+        "isOnline",
+        "activeRoomId",
+        "activeRoomCode",
+        "activeWorldName",
+        "activeWorldType",
+        "activeGameMode",
+        "activeSeed",
+        "updatedAt"
+      ]
+    },
+    "AccountLookup": {
+      "title": "AccountLookup",
+      "description": "Non-enumerable exact lookup key (hashed email or friendCode) mapping to a user's UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Player display name."
+        },
+        "friendCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Shareable non-PII friend code."
+        },
+        "skinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Active character skin identifier."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when lookup entry was updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "friendCode",
+        "skinId",
+        "updatedAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Bidirectional friend request and accepted friendship state between two verified accounts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Canonical friendship ID (<userA>__<userB>)."
+        },
+        "userA": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "First participant Firebase UID."
+        },
+        "userB": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Second participant Firebase UID."
+        },
+        "requesterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who sent the friend request."
+        },
+        "recipientUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user receiving the friend request."
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of requester."
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of recipient."
+        },
+        "requesterSkinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Skin ID of requester."
+        },
+        "recipientSkinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Skin ID of recipient."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"],
+          "maxLength": 16,
+          "description": "Friendship status (pending -> accepted)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friend request was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friendship was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "userA",
+        "userB",
+        "requesterUid",
+        "recipientUid",
+        "requesterName",
+        "recipientName",
+        "requesterSkinId",
+        "recipientSkinId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorldInvite": {
+      "title": "WorldInvite",
+      "description": "Real-time invitation sent by a player to an accepted friend to join their world.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique invite document ID."
+        },
+        "friendshipId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Accepted friendship document ID verifying the sender and recipient are friends."
+        },
+        "fromUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the inviting host."
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of the inviting host."
+        },
+        "fromSkinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Skin ID of the inviting host."
+        },
+        "toUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the invited friend."
+        },
+        "toName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of the invited friend."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Multiplayer WebRTC room ID to join."
+        },
+        "roomCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Room code for joining."
+        },
+        "worldName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Name of the invited world."
+        },
+        "worldType": {
+          "type": "string",
+          "enum": ["default", "flat", "mountains", "heaven", "fusion"],
+          "maxLength": 20,
+          "description": "World generator type."
+        },
+        "gameMode": {
+          "type": "string",
+          "enum": ["survival", "creative"],
+          "maxLength": 20,
+          "description": "World game mode."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "World terrain seed."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined", "expired"],
+          "maxLength": 16,
+          "description": "Invite status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was sent."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite status changed."
+        }
+      },
+      "required": [
+        "id",
+        "friendshipId",
+        "fromUid",
+        "fromName",
+        "fromSkinId",
+        "toUid",
+        "toName",
+        "roomId",
+        "roomCode",
+        "worldName",
+        "worldType",
+        "gameMode",
+        "seed",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatReport": {
+      "title": "ChatReport",
+      "description": "Player-submitted chat abuse / profanity moderation report persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique report document identifier."
+        },
+        "reporterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the reporting player."
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of the reporting player."
+        },
+        "reportedPlayerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Session/peer player ID of the reported player."
+        },
+        "reportedUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Optional Firebase UID of the reported player when available."
+        },
+        "reportedName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name of the reported player."
+        },
+        "roomId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Optional multiplayer room ID or singleplayer identifier."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["multiplayer", "singleplayer"],
+          "maxLength": 20,
+          "description": "Chat mode where the report was filed."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["profanity", "harassment", "spam", "other"],
+          "maxLength": 20,
+          "description": "Moderation report category."
+        },
+        "messageSnippet": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Excerpt of the reported chat message."
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional reporter note explaining the incident."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "resolved", "dismissed"],
+          "maxLength": 16,
+          "description": "Moderation review workflow status."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional administrator review note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the report was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the report was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "reporterUid",
+        "reporterName",
+        "reportedPlayerId",
+        "reportedUid",
+        "reportedName",
+        "roomId",
+        "mode",
+        "reason",
+        "messageSnippet",
+        "details",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -407,6 +884,36 @@
         "$ref": "#/entities/MailboxMessage"
       },
       "description": "In-game mailbox messages and broadcasts; only admin (ruiqishi59@gmail.com) can compose/send messages."
+    },
+    "/player_profiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Non-PII public social profile & live world presence; owner-write only, zero-enumeration exact-UID get for verified users."
+    },
+    "/account_lookup/{lookupKey}": {
+      "schema": {
+        "$ref": "#/entities/AccountLookup"
+      },
+      "description": "Exact-key non-PII lookup (SHA-256 email hash or friendCode) to resolve friend UIDs without account enumeration."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": {
+        "$ref": "#/entities/Friendship"
+      },
+      "description": "Bidirectional friend requests and accepted friendships; strictly restricted to the two participating verified accounts."
+    },
+    "/world_invites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/WorldInvite"
+      },
+      "description": "Real-time world invitations between accepted friends; enforced via friendship Master Gate."
+    },
+    "/chat_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/ChatReport"
+      },
+      "description": "In-game chat profanity and abuse reports; readable by the reporter or admin (ruiqishi59@gmail.com) and moderated exclusively by admin."
     }
   }
 }

@@ -4,6 +4,7 @@ import { Cloud, Download, Upload, Save, CheckCircle2, HardDrive, RefreshCw, Shie
 import confetti from 'canvas-confetti';
 import { auth, isVerifiedGoogleUser, saveWorldToCloud } from '../firebase';
 import { getDeviceCategory } from '../utils/device';
+import { translateText, useTr } from '../i18nContext';
 
 interface DriveModalProps {
   isOpen: boolean;
@@ -57,7 +58,7 @@ function sanitizeImportedWorldSave(raw: unknown): WorldSaveData | null {
   const safeName =
     typeof obj.name === 'string' && obj.name.trim()
       ? obj.name.trim().slice(0, 64)
-      : '匯入的冒險世界';
+      : translateText('匯入的冒險世界');
 
   return {
     id: safeId,
@@ -95,6 +96,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   onLoadWorld,
   onOpenGoogleAccount
 }) => {
+  const { tr } = useTr();
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [errorStatus, setErrorStatus] = useState<string | null>(null);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
@@ -117,16 +119,16 @@ export const DriveModal: React.FC<DriveModalProps> = ({
       setIsSyncingCloud(true);
       try {
         await saveWorldToCloud(fbUser, data, getDeviceCategory());
-        setSaveStatus('☁️ 已安全儲存並同步至 Firebase 雲端存檔！');
+        setSaveStatus(tr('☁️ 已安全儲存並同步至 Firebase 雲端存檔！'));
         confetti({ particleCount: 35, spread: 60 });
         setTimeout(() => setSaveStatus(null), 3500);
       } catch (err) {
-        setErrorStatus(err instanceof Error ? err.message : '雲端存檔失敗，請稍後再試。');
+        setErrorStatus(err instanceof Error ? tr(err.message) : tr('雲端存檔失敗，請稍後再試。'));
       } finally {
         setIsSyncingCloud(false);
       }
     } else {
-      setSaveStatus('已保存至本機存檔槽！（登入 Google 帳號可開啟雲端同步）');
+      setSaveStatus(tr('已保存至本機存檔槽！（登入 Google 帳號可開啟雲端同步）'));
       confetti({ particleCount: 25, spread: 50 });
       setTimeout(() => setSaveStatus(null), 3000);
     }
@@ -136,23 +138,23 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     setErrorStatus(null);
     const saved = localStorage.getItem('minecraft_world_save');
     if (!saved) {
-      setSaveStatus('未找到本機存檔！');
+      setSaveStatus(tr('未找到本機存檔！'));
       return;
     }
     try {
       const parsed = sanitizeImportedWorldSave(JSON.parse(saved));
       if (!parsed) {
-        setErrorStatus('存檔格式驗證失敗');
+        setErrorStatus(tr('存檔格式驗證失敗'));
         return;
       }
       onLoadWorld(parsed);
-      setSaveStatus('世界存檔已成功載入！');
+      setSaveStatus(tr('世界存檔已成功載入！'));
       setTimeout(() => {
         setSaveStatus(null);
         onClose();
       }, 1200);
     } catch {
-      setErrorStatus('存檔解析錯誤');
+      setErrorStatus(tr('存檔解析錯誤'));
     }
   };
 
@@ -163,17 +165,17 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `minecraft-world-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `rickie2015-world-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setSaveStatus('已匯出世界存檔 JSON 檔案！');
+    setSaveStatus(tr('已匯出世界存檔 JSON 檔案！'));
   };
 
   const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > MAX_IMPORT_FILE_BYTES) {
-      setErrorStatus('存檔檔案過大（上限 5MB）');
+      setErrorStatus(tr('存檔檔案過大（上限 5MB）'));
       return;
     }
 
@@ -182,17 +184,17 @@ export const DriveModal: React.FC<DriveModalProps> = ({
       try {
         const parsed = sanitizeImportedWorldSave(JSON.parse(event.target?.result as string));
         if (!parsed) {
-          setErrorStatus('無效或不完整的世界存檔格式');
+          setErrorStatus(tr('無效或不完整的世界存檔格式'));
           return;
         }
         onLoadWorld(parsed);
-        setSaveStatus('世界檔案成功載入！');
+        setSaveStatus(tr('世界檔案成功載入！'));
         setTimeout(() => {
           setSaveStatus(null);
           onClose();
         }, 1200);
       } catch {
-        setErrorStatus('無效的世界存檔格式');
+        setErrorStatus(tr('無效的世界存檔格式'));
       }
     };
     reader.readAsText(file);
@@ -205,7 +207,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         <div className="flex items-center justify-between border-b border-stone-700 bg-stone-950 px-6 py-4">
           <div className="flex items-center gap-2">
             <Cloud className="h-5 w-5 text-blue-400" />
-            <h2 className="text-lg font-bold text-blue-300">Firebase 雲端存檔 & 世界備份中心</h2>
+            <h2 className="text-lg font-bold text-blue-300">{tr('Firebase 雲端存檔 & 世界備份中心')}</h2>
           </div>
           <button
             onClick={onClose}
@@ -236,23 +238,23 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-blue-300">
                 <Cloud className="h-4 w-4" />
-                <span>Firebase 個人雲端世界存檔</span>
+                <span>{tr('Firebase 個人雲端世界存檔')}</span>
               </div>
               {isCloudVerified ? (
                 <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
                   <ShieldCheck className="h-3 w-3" />
-                  Google 已驗證
+                  {tr('Google 已驗證')}
                 </span>
               ) : (
                 <span className="rounded bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                  未登入（僅本機）
+                  {tr('未登入（僅本機）')}
                 </span>
               )}
             </div>
             <p className="mt-1.5 text-xs text-stone-400 leading-relaxed">
               {isCloudVerified
-                ? '您的建築工程、背包物品與地貌改造將安全保存至個人加密 Firestore 雲端空間，跨裝置登入即可讀取。'
-                : '目前為訪客模式，存檔僅保留在此瀏覽器。登入 Google 帳號後即可安全同步世界至雲端。'}
+                ? tr('您的建築工程、背包物品與地貌改造將安全保存至個人加密 Firestore 雲端空間，跨裝置登入即可讀取。')
+                : tr('目前為訪客模式，存檔僅保留在此瀏覽器。登入 Google 帳號後即可安全同步世界至雲端。')}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
@@ -263,10 +265,10 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                 <Save className="h-3.5 w-3.5" />
                 <span>
                   {isSyncingCloud
-                    ? '雲端同步中...'
+                    ? tr('雲端同步中...')
                     : isCloudVerified
-                    ? '立即同步雲端與本機存檔'
-                    : '保存至本機存檔'}
+                    ? tr('立即同步雲端與本機存檔')
+                    : tr('保存至本機存檔')}
                 </span>
               </button>
               {!isCloudVerified && onOpenGoogleAccount ? (
@@ -278,7 +280,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                   className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-emerald-500/60 bg-emerald-950/60 px-3 py-2 font-bold text-emerald-300 hover:bg-emerald-900"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>登入 Google 同步</span>
+                  <span>{tr('登入 Google 同步')}</span>
                 </button>
               ) : (
                 <button
@@ -286,7 +288,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                   className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-blue-600 px-3 py-2 font-bold text-blue-300 hover:bg-blue-900/50"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  <span>讀取本機存檔</span>
+                  <span>{tr('讀取本機存檔')}</span>
                 </button>
               )}
             </div>
@@ -296,10 +298,10 @@ export const DriveModal: React.FC<DriveModalProps> = ({
           <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-4">
             <div className="flex items-center gap-2 font-bold text-stone-300">
               <HardDrive className="h-4 w-4 text-amber-400" />
-              <span>本機檔案匯出 / 匯入</span>
+              <span>{tr('本機檔案匯出 / 匯入')}</span>
             </div>
             <p className="mt-1 text-xs text-stone-400">
-              可將您的方塊世界以 JSON 備份檔保存至裝置，或安全驗證後匯入。
+              {tr('可將您的方塊世界以 JSON 備份檔保存至裝置，或安全驗證後匯入。')}
             </p>
             <div className="mt-3 flex gap-2">
               <button
@@ -307,12 +309,12 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                 className="flex flex-1 min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-2 text-xs font-bold text-stone-200 hover:bg-stone-700 hover:text-white"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>匯出世界檔 (.json)</span>
+                <span>{tr('匯出世界檔 (.json)')}</span>
               </button>
 
               <label className="flex flex-1 min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-2 text-xs font-bold text-stone-200 hover:bg-stone-700 hover:text-white cursor-pointer">
                 <Upload className="h-3.5 w-3.5" />
-                <span>匯入世界檔</span>
+                <span>{tr('匯入世界檔')}</span>
                 <input
                   type="file"
                   accept=".json"
@@ -330,7 +332,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             onClick={onClose}
             className="min-h-[40px] rounded-lg bg-stone-800 px-4 py-1.5 text-xs font-bold text-stone-300 hover:bg-stone-700 hover:text-white"
           >
-            關閉
+            {tr('關閉')}
           </button>
         </div>
       </div>

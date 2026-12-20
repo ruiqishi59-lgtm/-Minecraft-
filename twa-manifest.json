@@ -1,0 +1,56 @@
+{
+  "packageId": "com.rickie2015.voxelworld",
+  "host": "ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app",
+  "name": "Rickie-2015 方塊世界",
+  "launcherName": "Rickie2015",
+  "display": "fullscreen",
+  "themeColor": "#172314",
+  "themeColorDark": "#0F170D",
+  "navigationColor": "#141414",
+  "navigationColorDark": "#141414",
+  "navigationDividerColor": "#141414",
+  "navigationDividerColorDark": "#141414",
+  "backgroundColor": "#141414",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "開始冒險",
+      "shortName": "遊玩",
+      "url": "/",
+      "chosenIconUrl": "https://ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app/pwa-192x192.png"
+    },
+    {
+      "name": "教育版中心",
+      "shortName": "教育版",
+      "url": "/?edition=education",
+      "chosenIconUrl": "https://ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app/pwa-192x192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ais-pre-4sktivaexdlfh5pjkpm4y2-858324016659.asia-east1.run.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {
+    "playBilling": {
+      "enabled": true
+    }
+  },
+  "alphaDependencies": {
+    "enabled": true
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "orientation": "any",
+  "fingerprints": [],
+  "minSdkVersion": 24
+}
